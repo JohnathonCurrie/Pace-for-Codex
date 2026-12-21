@@ -1,0 +1,145 @@
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Pace;
+
+static class Program
+{
+    [STAThread]
+    static void Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        Directory.CreateDirectory(Store.Root);
+        if(args.FirstOrDefault()=="--apply"){Updates.Apply(args);return;}
+        using var mutex=new Mutex(true,@"Local\PaceCodexDesktop",out bool first);
+        if(!first){MessageBox.Show("Pace is already running. Find it in the taskbar or notification area.","Pace");return;}
+        Application.Run(new Dashboard(args.Contains("--preview")));
+    }
+}
+
+sealed class Dashboard:Form
+{
+    readonly WebView2 view=new(){Dock=DockStyle.Fill, DefaultBackgroundColor=Color.FromArgb(13,17,23)};
+    readonly MonitorService monitor=new();
+    readonly NotifyIcon tray=new(){Visible=true, Text="Pace • Codex usage"};
+    readonly System.Windows.Forms.Timer poll=new(){Interval=120000};
+    readonly System.Windows.Forms.Timer check=new(){Interval=6*3600000};
+    bool busy,updating,closeToTray;
+    Updates.Release? available;
+    readonly bool preview;
+    const string Origin="https://pace.invalid/";
+    public Dashboard(bool preview)
+    {
+        this.preview=preview;
+        Text="Pace   /   Codex usage";
+        Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        tray.Icon=Icon;
+        StartPosition=FormStartPosition.CenterScreen;
+        ClientSize=new Size(1160,Math.Min(960,Screen.FromPoint(Cursor.Position).WorkingArea.Height-65));
+        MinimumSize=new Size(760,600);
+        BackColor=view.DefaultBackgroundColor;
+        Controls.Add(view);
+        var menu=new ContextMenuStrip();
+        menu.Items.Add("Show Pace",null,(_,_)=>Restore());
+        menu.Items.Add("Quit",null,(_,_)=>{closeToTray=false;Close();});
+        tray.ContextMenuStrip=menu;
+        tray.DoubleClick+=(_,_)=>Restore();
+        tray.BalloonTipClicked+=(_,_)=>Restore();
+        FormClosing+=(_,e)=>{if(closeToTray&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
+        FormClosed+=(_,_)=>{tray.Dispose();poll.Dispose();check.Dispose();};
+        Shown+=async (_,_)=>{try{await Start();}catch{MessageBox.Show("Pace needs the Microsoft Edge WebView2 runtime. Check that it’s installed, then reopen Pace.","Pace");Close();}};
+    }
+    void Restore(){Show();WindowState=FormWindowState.Normal;Activate();}
+    async Task Start()
+    {
+        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Store.Root,"Browser"));
+        await view.EnsureCoreWebView2Async(env);
+        var core=view.CoreWebView2;
+        core.Settings.AreDefaultContextMenusEnabled=false;
+        core.Settings.AreDevToolsEnabled=false;
+        core.Settings.IsStatusBarEnabled=false;
+        core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested+=(_,e)=>{
+            var uri=new Uri(e.Request.Uri);
+            string file=uri.AbsolutePath.TrimStart('/');
+            if(file=="")file="index.html";
+            var data=e.Request.Uri.StartsWith(Origin) ? typeof(Program).Assembly.GetManifestResourceStream("Pace.web."+file):null;
+            var type=file.EndsWith(".css")?"text/css":file.EndsWith(".js")?"text/javascript":"text/html";
+            e.Response=env.CreateWebResourceResponse(data,data==null?404:200,data==null?"Not found":"OK","Content-Type: "+type+"; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:");
+        };
+        core.NavigationStarting+=(_,e)=>{if(e.Uri!=Origin)e.Cancel=true;};
+        core.NewWindowRequested+=(_,e)=>e.Handled=true;
+        core.WebMessageReceived+=async (_,e)=>{
+            if(e.Source!=Origin)return;
+            try{await Message(JsonNode.Parse(e.WebMessageAsJson)!);}catch{Send(new{type="notice",text="This action could not be completed. Please try again."});}
+        };
+        poll.Tick+=async (_,_)=>await RefreshUsage();
+        check.Tick+=async (_,_)=>await Check();
+        core.Navigate(Origin);
+    }
+    void Send(object msg){if(!IsDisposed && view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(msg));}
+    async Task RefreshUsage(string? id=null,string? key=null,int threshold=10)
+    {
+        if(busy){if(id!=null)Send(new{type="notice",text="A sync is in progress. Try again in a moment."});return;}
+        busy=true;
+        Send(new{type="sync"});
+        try{
+            var data=await monitor.Fetch(id,key,threshold,preview);
+            Send(new{type="data",data});
+        }catch{
+            Send(new{type="offline",text=id!=null?"Reset result unknown. Refresh and check Usage before retrying.":"Couldn’t read Codex. Check your ChatGPT sign-in, connection and Codex version."});
+        }finally{busy=false;}
+    }
+    async Task Check(){
+        try{available=await Updates.Latest(); Send(new{type="update",tag=available?.Tag});}
+        catch{Send(new{type="update",error=true});}
+    }
+    async Task Message(JsonNode msg)
+    {
+        string value=msg["value"]?.ToString()??"";
+        switch(msg["type"]?.ToString()){
+            case "ready":
+                Send(new{type="version",version=Updates.Version,previewTab=preview?Environment.GetEnvironmentVariable("PACE_PREVIEW_TAB"):null});
+                poll.Start();check.Start();_=Check();await RefreshUsage();break;
+            case "arm" when !preview && !busy:
+                int limit=Math.Clamp((int)msg["threshold"]!,0,25);
+                if(value=="" || MessageBox.Show(this,$"Allow Pace to spend this reset once, without another prompt, when both windows have {limit}% or less left? This can happen at any time while Pace is running and cannot be undone.","Enable automatic reset",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
+                    monitor.Arm(msg["key"]!.ToString(),value,limit);
+                    await RefreshUsage();
+                }
+                break;
+            case "refresh":await RefreshUsage();break;
+            case "redeem":
+                if(!preview && MessageBox.Show(this,"Spend one earned reset on your active Codex account now? This cannot be undone. Pace will recheck both limits first.","Use reset",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+                    await RefreshUsage(value,msg["key"]?.ToString(),(int)msg["threshold"]!);
+                break;
+            case "tray":closeToTray=value=="on";break;
+            case "notify":if(!preview)tray.ShowBalloonTip(7000,"Pace",value,ToolTipIcon.Info);break;
+            case "copy":Clipboard.SetText(value);Send(new{type="notice",text="Copied to clipboard"});break;
+            case "summary":if(!preview)Store.Save("status.txt",value);break;
+            case "check":await Check();break;
+            case "install":
+                if(available==null||updating||preview)return;
+                updating=true;
+                try{await Updates.Install(available);closeToTray=false;Close();}
+                catch{updating=false;Send(new{type="update",error=true,tag=available.Tag});}
+                break;
+            case "link":
+                var url=value switch {
+                    "pricing"=>"https://developers.openai.com/codex/pricing",
+                    "models"=>"https://developers.openai.com/api/docs/guides/model-selection",
+                    "server"=>"https://developers.openai.com/codex/app-server",
+                    "usage"=>"https://chatgpt.com/codex/settings/usage",
+                    "github"=>"https://github.com/"+Updates.Repo,
+                    _=>null};
+                if(url!=null)Process.Start(new ProcessStartInfo(url){UseShellExecute=true});break;
+            case "rendered" when preview:
+                await Task.Delay(500);
+                using(var output=File.Create(Path.Combine(Store.Root,"preview.png")))await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
+                closeToTray=false;Close();break;
+        }
+    }
+}

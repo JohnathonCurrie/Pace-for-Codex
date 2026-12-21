@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+.vs/
+*.user
+*.log
+*.jsonl
+*.local.*
+*.png
+.env*

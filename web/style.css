@@ -65,11 +65,60 @@ details{padding:17px 0;border-bottom:1px solid var(--line)}summary{font-size:15p
 section .between,.switch+div,.grid .row{flex-wrap:wrap}
 @media(max-width:900px){.bar{display:none}.switch button{padding:7px 12px}.switch+div>span{display:none}.form{gap:10px}.title{margin:15px 0}.top{gap:18px}}
 
-.pick{justify-content:space-between;color:var(--bright);height:38px}
-.pick:after{content:"⌄";color:var(--muted)}
-.pick:focus-visible{outline:2px solid var(--mint)}
-.wheel{position:fixed;z-index:10;background:#19242d;border:1px solid var(--mint);border-radius:9px;overflow-y:auto;height:112px;padding:33px 0;scroll-snap-type:y mandatory;scrollbar-width:none;overscroll-behavior:contain;outline:none;box-shadow:0 12px 30px #0009}
-.wheel [role=option]{display:flex;align-items:center;justify-content:center;text-align:center;height:44px;scroll-snap-align:center;border-bottom:1px dashed #69817e;cursor:pointer;color:var(--muted);font-size:13px;opacity:.52}
-.wheel [aria-selected=true]{opacity:1;color:var(--mint);font-weight:600;background:#203930}
-.wheel [role=option]:hover{opacity:1}
-.wheel{mask-image:linear-gradient(transparent,#000 28%,#000 72%,transparent)}
+/* Keep the same viewport and tab geometry on short and scrolling pages. */
+html{scrollbar-width:none;overflow-y:scroll}
+header{position:sticky;top:0;z-index:4}
+.top{display:grid;grid-template-columns:auto 1fr auto;gap:clamp(18px,4vw,55px)}
+.top nav{justify-self:start}
+.top nav button{font-size:14px;font-weight:550;line-height:20px;flex:none}
+.count{display:inline-block;width:2ch;font-weight:550}
+#actions{justify-self:end;gap:9px;white-space:nowrap}
+#actions .icon{width:38px;height:38px;justify-content:center}
+#actions .badge{display:inline-flex;justify-content:center;min-width:58px}
+@media(max-width:1000px){
+  .top{gap:16px}
+  .top nav{gap:14px}
+  .top nav button svg{display:none}
+  #actions{gap:5px}
+}
+@media(max-width:780px){
+  .top{grid-template-columns:1fr auto;height:94px;gap:0;padding-top:5px}
+  .top nav{grid-row:2;grid-column:1/-1;justify-self:stretch;justify-content:space-between;height:42px;width:auto}
+  #actions{grid-row:1;grid-column:2}
+}
+:root{--pick-line:color-mix(in srgb,var(--mint) 46%,var(--line));--pick-fill:color-mix(in srgb,var(--mint) 13%,var(--card));--spark:color-mix(in srgb,var(--mint) 40%,#64ddff)}
+.spark{color:var(--spark);vertical-align:-3px;flex:none}
+.pick,.wheel{font:550 13px/18px "Segoe UI Variable Text","Segoe UI",sans-serif;color:var(--bright);border-radius:9px;background:var(--card);border:1px solid var(--pick-line)}
+.pick{width:144px;max-width:100%;height:40px;padding:0 12px;justify-content:space-between;gap:8px;flex:none}
+.pick:hover,.pick:focus-visible{border-color:var(--mint);background:var(--pick-fill)}
+.pick:after{content:"";width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);flex:none}
+.choiceBody,.wheel [role=option]{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;flex:1}
+.choiceText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+#mode{width:256px}
+#leftModel,#rightModel{width:232px}
+#task{width:112px}
+.form .pick{width:100%}
+.form label:first-child{min-width:230px}
+.form label:nth-child(2){min-width:192px}
+.wheel{position:fixed;z-index:9;outline:none;overflow:hidden;user-select:none;touch-action:none;cursor:pointer;box-shadow:0 10px 32px #0009;border-block:0;background:var(--card)}
+.wheel:before,.wheel:after{content:"";position:absolute;left:0;right:0;height:1px;z-index:2;pointer-events:none;background:linear-gradient(to right,transparent 0 3px,currentColor 3px 13px,transparent 13px) center / 16px 1px repeat-x;color:var(--pick-line)}
+.wheel:before{top:0}.wheel:after{bottom:0}
+.wheel.first:before,.wheel.last:after{background:var(--pick-line)}
+.wheel{background:linear-gradient(var(--card) 0 var(--peek),var(--pick-fill) var(--peek) calc(var(--peek) + var(--row)),var(--card) 0)}
+.options{position:absolute;inset:var(--peek) 0 auto}
+.options.smooth{transition:transform 180ms cubic-bezier(.42,0,.2,1)}
+.wheel [role=option]{height:var(--row);padding:0 12px;position:relative;color:var(--muted)}
+.wheel [role=option]:hover,.wheel [aria-selected=true]{color:var(--bright)}
+.wheel [aria-selected=true]:before,.wheel [aria-selected=true]:after{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(to right,transparent 0 1.5px,var(--pick-line) 1.5px 4.5px,transparent 4.5px) center/6px 1px repeat-x}
+.wheel [aria-selected=true]:after{top:auto;bottom:0}
+
+.wheel .fade{position:absolute;inset:1px 0;pointer-events:none;background:linear-gradient(var(--card),transparent var(--peek),transparent calc(100% - var(--peek)),var(--card))}
+@media(prefers-reduced-motion:reduce){.options.smooth{transition:none}}
+@media(max-width:850px){.switch+div{flex-wrap:wrap}#mode{width:234px}.row>div:first-child{min-width:0}}
+.forecastFlag[aria-hidden]{visibility:hidden}
+.comparisonCard{display:flex;flex-direction:column}
+.comparisonCard>.between:last-child{margin-top:auto;padding-top:14px}
+@media(max-width:1020px){.comparisonCard>.between{flex-direction:column;align-items:flex-start}.comparisonCard>.between:last-child small{min-height:36px}}
+
+#actions .release{padding:7px 10px;font-size:12px}
+[data-act="install"]:focus{outline:2px solid var(--mint);outline-offset:4px}

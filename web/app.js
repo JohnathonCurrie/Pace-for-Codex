@@ -27,7 +27,7 @@ const icon=(id,size=17)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 
 const link=(to,text)=>`<button class="link" data-link="${to}">${text} ↗</button>`
 const go=(to,text)=>`<button class="link" data-tab="${to}">${text} ${icon('arrow',15)}</button>`
 const badge=(text,warn=false)=>`<span class="badge ${warn?'warn':''}"><i class="dot"></i>${text}</span>`
-const select=(k,values,current)=>`<select id="${k}" aria-label="${k}">${values.map(v=>{let [key,title]=Array.isArray(v)?v:[v,v];return `<option value="${esc(key)}" ${key==current?'selected':''}>${esc(title)}</option>`}).join('')}</select>`
+
 const defaults={reserve:1,threshold:10,warning:10,ratio:0,begin:1020,finish:1440,period:'today',leftModel:sol,rightModel:astra,task:'Plan',mode:'auto',ratings:[],alerts:true,tray:false,planCredits:true}
 let d,s={...defaults},p,stats={},model,tab='Overview',error='',syncing=true,version='',update='',updating=false,updateText='Checking…',timeout,lastRefresh=0
 const names=()=>[...new Set([sol,astra,...['gpt-6.2-sol','gpt-6.3-astra'].flatMap(m=>['low','high','xhigh','max'].map(e=>m+'|'+e)),...Object.keys(stats)])]
@@ -39,8 +39,8 @@ const picks=()=>names().map(n=>[n,nameOf(n)])
 function toast(t){$('toast').textContent=t;clearTimeout(timeout);timeout=setTimeout(()=>$('toast').textContent='',5000)}
 function save(){if(d)localStorage.setItem('pace-'+d.key,JSON.stringify(s));send('tray',s.tray?'on':'off')}
 function header(){
-  $('nav').innerHTML=['Overview','Models','Resets','Guide'].map(t=>`<button class="${t===tab?'active':''}" data-tab="${t}">${icon(t)} ${t}${t==='Resets'&&d?.count>0?`<b class="mint">${d.count}</b>`:''}</button>`).join('')
-  $('actions').innerHTML=`${update?`<button class="primary" data-tab="Settings">Update available</button>`:d?`<span class="badge">${esc(d.plan?.toUpperCase()||'CODEX')}</span>`:''}<button aria-label="Refresh" title="Refresh usage" class="icon ${syncing?'spin':''}" data-act="refresh">${icon('refresh',18)}</button><button title="Settings" aria-label="Settings" class="icon ${tab==='Settings'?'active':''}" data-tab="Settings">${icon('Settings',20)}</button>`
+  $('nav').innerHTML=['Overview','Models','Resets','Guide'].map(t=>`<button class="${t===tab?'active':''}" data-tab="${t}">${icon(t)} ${t}${t==='Resets'?`<b class="mint count">${d?.count>0?d.count:''}</b>`:''}</button>`).join('')
+  $('actions').innerHTML=`${update?`<button class="primary release" data-act="showUpdate">Update available</button>`:''}${d?`<span class="badge">${esc(d.plan?.toUpperCase()||'CODEX')}</span>`:''}<button aria-label="Refresh" title="Refresh usage" class="icon ${syncing?'spin':''}" data-act="refresh">${icon('refresh',18)}</button><button title="Settings" aria-label="Settings" class="icon ${tab==='Settings'?'active':''}" data-tab="Settings">${icon('Settings',20)}</button>`
 }
 function meter(w,weekly){
   const label=weekly?'Weekly limit':'5-hour limit',value=left(w)
@@ -112,7 +112,7 @@ function overview(){
   const view=s.period==='week'
   return `<div class="grid">${meter(d.week,true)}${meter(d.five,false)}</div>
   ${p.ready&&!error?`<div class="between"><div class="switch"><button data-view="today" aria-pressed="${!view}">Today</button><button data-view="week" aria-pressed="${view}">This week</button></div>
-  <div class="flex"><span class="small">Forecast using</span>${select('mode',[['auto','Auto · '+nameOf(model)],...picks()],s.mode)}${go('Models','Compare')}</div></div>
+  <div class="flex"><span class="small">Forecast using</span>${select('mode',[['auto','Auto · '+nameOf(choose({...s,mode:'auto'},stats,p))],...picks()],s.mode)}${go('Models','Compare')}</div></div>
   ${view?weekView():todayView()}
   ${calendar.unallocated>.05?`<div class="note">Even with full use of each available window, about ${percent(calendar.unallocated)} of your week may go unused above your goal.</div>`:''}`:`<div class="note">${advice()} ${link('usage','Check Codex Usage')}</div>`}
   ${d.count>0?`<section class="between strip"><div class="flex"><span class="symbol warn">${icon('Resets',21)}</span><div><h3>${esc(p.credit?.title||'Earned reset')} <small> · ${d.count} available</small></h3><p>${creditText()} ${d.armed?' · Auto-use at '+d.armedAt+'%':' · Manual use'}</p>
@@ -130,15 +130,15 @@ function comparison(){
   }).join('')
   function card(k){
     const name=s[k],data=stats[name]
-    return `<section class="stack"><div class="between">${select(k,options,name)}${name===model?badge('In use for estimates'):''}</div>
+    return `<section class="stack comparisonCard"><div class="between">${select(k,options,name)}<span class="forecastFlag" ${name===model?'':'aria-hidden="true"'}>${badge('In use for estimates')}</span></div>
       <div class="row"><span>Weekly cost per prompt</span><b class="mint">${costFor(name)?'≈ '+percent(costFor(name)):'Learning'}</b></div>
       <div class="row"><span>Prompts left in today’s plan</span><b>${calendar?promptCount(calendar.today.amount,name):'—'}</b></div>
       <div class="row"><span>Prompts to weekly goal</span><b>${calendar?promptCount(p.need,name):'—'}</b></div>
-      <div class="between"><small>${data?.measured||0} measured prompts${!costFor(name)?' · Needs 5 and a usage change':''}</small><button data-pin="${k}">Use for forecast</button></div></section>`
+      <div class="between"><small>${data?.measured||0} measured prompt${data?.measured===1?'':'s'}${!costFor(name)?' · Needs 5 and a usage change':''}</small><button data-pin="${k}">Use for forecast</button></div></section>`
   }
   const history=s.ratings.map((r,i)=>`<div class="row saved"><div><b>${esc(nameOf(r.name))} · ${esc(r.task)}</b><p>${r.rating}/5 · ${grades[r.rating].slice(4)} · ${r.fixes} follow-up corrections ${r.at?' · '+full(r.at):' · Earlier rating'}</p></div><button data-remove="${i}">Remove</button></div>`).reverse().join('')
-  return `<section class="stack"><div class="between"><h2>Task and forecast model</h2><div class="flex">${select('task',tasks,s.task)}${select('mode',[['auto','Auto · '+nameOf(model)],...options],s.mode)}</div></div>
-  <p>Choose two models below. Changing the forecast updates Pace’s estimates. Select the actual model and effort in Codex.</p></section>
+  return `<section class="stack"><div class="between"><h2>Task and forecast model</h2><div class="flex">${select('task',tasks,s.task)}${select('mode',[['auto','Auto · '+nameOf(choose({...s,mode:'auto'},stats,p))],...options],s.mode)}</div></div>
+  <p>${sparkle} marks the model Pace recommends for this task. Choose two models below. Changing the forecast updates Pace’s estimates. Select the actual model and effort in Codex.</p></section>
   <div class="grid">${card('leftModel')}${card('rightModel')}</div>
   <section class="stack"><h2>Rate an answer you received</h2>
   <p>Choose the model and effort you used in Codex. Score how well its answer matched your request. Count extra messages you sent to correct mistakes.</p>
@@ -203,6 +203,7 @@ function guide(){
  ['How do resets affect my day?', 'The weekly goal is what you want left at the regular reset. A separate checkpoint can bring both balances low enough to spend an earned reset before it expires. Pace estimates possible windows within your hours, assuming you can use even a partial window fully. Check live balances before starting a big task.'],
  ['What happens at zero or mid-task?',`OpenAI says eligible requests can use purchased credits after included usage runs out. There is no guarantee of uninterrupted completion or automatic resumption. Save a checkpoint and ask for a short handoff before a large change. Check the usage page and review unfinished work before continuing. Pace waits for fresh readings after a reset and never assumes the new balance.`],
  ['Does Astra Medium equal Sol High?',`No published equivalence. At Standard speed, the published purchased-credit rates for GPT-6.3 Astra are four times GPT-6.2 Sol’s for equal input, cached input and output. Included usage can differ. Fast mode is listed at twice Standard for both. Model, context, effort, caching, tools and task length all matter. Compare actual outcomes in Models. Ratings subtract half a point per fix, then 0.05 per observed five-hour point (0.3 when low). An unmeasured cost has no penalty.`],
+ ['Does Work count?', 'The meters show the shared allowance Codex reports, including eligible Work usage. Model averages use completed requests from this account’s local history over 35 days. Cloud-only work can move your balance without adding a model sample. Tool calls and other simultaneous activity can affect the estimates.'],
  ['What does Pace access?',`The signed-in Codex app server supplies account limits and reset credits. Pace scans matching local session metadata from the last 35 days for timestamps, usage, models, effort and token totals. Gaps in session history stay unmeasured. Local settings, credit details, readings and a small status summary remain on this PC. GitHub receives normal release checks. No prompt text, account data or usage goes to the public repository.`]]
  return `${a?`<section class="between"><div><div class="label mint">Measured conversion</div><h2>${a.ratio?'≈ '+num(a.ratio)+' weekly points per full 5-hour window':'Collecting window history'}</h2><p>${a.n} qualifying windows · ${s.ratio?'Manual override is active':'Automatic estimate'}</p></div>${go('Settings','Adjust')}</section>`:''}
  <section>${topics.map(([q,r],i)=>`<details ${i===0?'open':''}><summary>${q}</summary><p>${r}</p></details>`).join('')}</section>
@@ -223,6 +224,12 @@ function render(){
 
 }
 function tick(){
+ if(pendingReading&&!activePicker){
+   const data=pendingReading
+   pendingReading=null
+   receive(data)
+   return
+ }
  let t=now()
  document.querySelectorAll('[data-timer]').forEach(el=>el.textContent=+el.dataset.timer?duration(+el.dataset.timer-t):'Unknown')
  if(d&&!syncing&&t-lastRefresh>90&&[d.week,d.five].some(w=>w?.resetsAt&&w.resetsAt<=t)){
@@ -257,6 +264,14 @@ document.addEventListener('click',e=>{
    const index=Number(b.dataset.remove)
    s.ratings.splice(index,1);save();render();toast('Rating removed')
  }
+ if(act==='showUpdate'){
+   tab='Settings'
+   render()
+   const install=document.querySelector('[data-act="install"]')
+   install?.scrollIntoView({block:'center'})
+   install?.focus({preventScroll:true})
+   return
+ }
  if(next){tab=next;render();window.scrollTo(0,0)}
  if(to)send('link',to)
  if(redeem!=null&&p.redeem&&!syncing&&!error)send('redeem',d.items[+redeem].id,{key:d.key,threshold:s.threshold})
@@ -278,19 +293,24 @@ document.addEventListener('change',e=>{
  s[k]=el.type==='checkbox'?el.checked:typeof defaults[k]==='number'?Number(el.value):el.value
  save();render();for(const [id,v] of draft)restoreField(id,v);toast('Saved')
 })
-window.chrome.webview.addEventListener('message',({data:m})=>{
+let pendingReading=null
+window.chrome.webview.addEventListener('message',event=>receive(event.data))
+function receive(m){
  if(m.type==='version'){version=m.version;if(['Models','Resets','Guide','Settings'].includes(m.previewTab))tab=m.previewTab;return}
  if(m.type==='notice'){toast(m.text);return}
  if(m.type==='sync'){syncing=true;header();return}
  if(m.type==='update'){
    updating=false;update=m.tag||''
    updateText=m.error?'Could not verify the release. Check your connection or open GitHub.':update?'Version '+update+' is available.':'You’re up to date.'
-   if(tab==='Settings')render();else header();return
+   if(tab==='Settings'&&!activePicker)render();else header();return
  }
  syncing=false
- if(m.type==='offline'){error=m.text;send('summary','Offline. Open Pace to refresh your usage.');render();send('rendered');return}
+ if(m.type==='offline'){pendingReading=null;error=m.text;send('summary','Offline. Open Pace to refresh your usage.');render();send('rendered');return}
  if(m.type!=='data')return
  const prev=d
+ const editing=prev?.key===m.data.key&&activePicker&&!m.data.outcome
+ if(editing){pendingReading=m;return}
+ pendingReading=null
  d=m.data;error=''
  if(prev?.key!==d.key){
    s={...defaults,ratings:[],...JSON.parse(localStorage.getItem('pace-'+d.key)||'{}')}
@@ -306,7 +326,7 @@ window.chrome.webview.addEventListener('message',({data:m})=>{
  if(d.auto)send('notify',d.outcome==='reset'||d.outcome==='alreadyRedeemed'?'Automatic reset confirmed. Usage refreshed.':'Auto-use stopped. Review the reset in Pace.')
  if(d.outcome)toast(({reset:'Reset applied. Usage refreshed.',alreadyRedeemed:'Already applied. Usage refreshed.',noCredit:'No credit available.',nothingToReset:'No window eligible.',ineligible:'Your current readings do not meet the reset conditions.'})[d.outcome]||'Review the outcome in Codex Usage.')
  send('rendered')
-})
+}
 setInterval(tick,1000)
-setInterval(()=>{if(tab==='Overview'&&d&&!syncing&&!document.activeElement.matches('select'))render()},60000)
+setInterval(()=>{if(tab==='Overview'&&d&&!syncing&&!activePicker)render()},60000)
 render();send('ready')

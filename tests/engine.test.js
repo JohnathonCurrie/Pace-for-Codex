@@ -62,3 +62,36 @@ test('active window budget burns down instead of chasing a rolling target',()=>{
  assert.equal(plan(last,cfg,t).target,0)
  assert.ok(plan(first,{...cfg,sessions:2},t).target<plan(first,cfg,t).target)
 })
+
+const {schedule}=require('../web/engine')
+const local=(day,hour)=>new Date(2026,11,day,hour).getTime()/1000
+function evening(hour,weekly=50,end=local(24,19),extra={}){
+  const at=local(22,hour)
+  const data=read(weekly,80,end-at,{now:at,week:{usedPercent:100-weekly,resetsAt:end},
+    five:{usedPercent:20,resetsAt:local(22,16)},points:[[local(22,10),local(22,16),end,0,50]],...extra})
+  const cfg={...settings,begin:1020,finish:1440}
+  return schedule(data,cfg,plan(data,cfg,at),at)
+}
+test('evenings include two possible windows and a shorter reset day',()=>{
+  const a=evening(12)
+  assert.equal(a.today.from,local(22,17))
+  assert.equal(a.today.slots.length,2)
+  assert.equal(a.today.slots[1].start,local(22,22))
+  assert.equal(a.days[2].hours,2)
+  assert.equal(a.days.at(-1).goal,1)
+  assert.equal(a.today.amount-evening(13,46).today.amount,4)
+})
+test('the weekly plan carries early progress forward and flags unavailable time',()=>{
+  const done=evening(15,24)
+  assert.equal(done.today.amount,0)
+  assert.equal(done.days.at(-1).goal,1)
+  const closed=evening(12,50,local(22,15))
+  assert.equal(closed.today.amount,0)
+  assert.equal(closed.unallocated,49)
+})
+test('an active five-hour balance limits the final evening',()=>{
+  const limited=evening(18,50,local(22,20),{five:{usedPercent:90,resetsAt:local(22,21)}})
+  assert.equal(limited.today.slots.length,1)
+  assert.equal(limited.today.amount,1.6)
+  assert.ok(limited.unallocated>47)
+})

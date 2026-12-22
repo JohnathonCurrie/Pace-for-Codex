@@ -28,8 +28,8 @@ const link=(to,text)=>`<button class="link" data-link="${to}">${text} ↗</butto
 const go=(to,text)=>`<button class="link" data-tab="${to}">${text} ${icon('arrow',15)}</button>`
 const badge=(text,warn=false)=>`<span class="badge ${warn?'warn':''}"><i class="dot"></i>${text}</span>`
 const select=(k,values,current)=>`<select id="${k}" aria-label="${k}">${values.map(v=>{let [key,title]=Array.isArray(v)?v:[v,v];return `<option value="${esc(key)}" ${key==current?'selected':''}>${esc(title)}</option>`}).join('')}</select>`
-const defaults={reserve:1,threshold:10,warning:10,ratio:0,sessions:1,task:'Plan',mode:'auto',ratings:[],alerts:true,tray:false,planCredits:true}
-let d,s={...defaults},p,stats={},model,tab='Overview',error='',syncing=true,version='',update='',updating=false,updateText='Checking…',timeout,pointsForHover=[],lastRefresh=0
+const defaults={reserve:1,threshold:10,warning:10,ratio:0,begin:1020,finish:1440,period:'today',leftModel:sol,rightModel:astra,task:'Plan',mode:'auto',ratings:[],alerts:true,tray:false,planCredits:true}
+let d,s={...defaults},p,stats={},model,tab='Overview',error='',syncing=true,version='',update='',updating=false,updateText='Checking…',timeout,lastRefresh=0
 const names=()=>[...new Set([sol,astra,...['gpt-6.2-sol','gpt-6.3-astra'].flatMap(m=>['low','high','xhigh','max'].map(e=>m+'|'+e)),...Object.keys(stats)])]
 function nameOf(name){
   let [m,e]=name.split('|')
@@ -50,72 +50,106 @@ function meter(w,weekly){
   <div class="timer"><small>Resets in</small><b data-timer="${w.resetsAt||0}"></b></div></div>
   <div class="track"><div style="width:${Math.min(100,value)}%"></div></div><div class="between small"><span>${w.usedPercent}% used</span><span>${full(w.resetsAt)}</span></div>`}</section>`
 }
-function chart(){
-  let end=d.week.resetsAt,start=end-WEEK
-  const x=t=>40+Math.max(0,Math.min(1,(t-start)/WEEK))*528,y=v=>12+(100-v)*1.56
-  let data=p.points.filter(r=>Math.abs(r[2]-end)<120&&r[0]>=start-120&&r[0]<=d.now)
-  data=data.filter((r,i)=>i===0||i===data.length-1||r[4]!==data[i-1][4]||r[4]!==data[i+1][4])
-  pointsForHover=data
-  const coords=data.map(r=>x(r[0])+','+y(100-r[4])).join(' ')
-  const last=x(d.now),pos=y(p.wl)
-  const ticks=[100,75,50,25,0].map(n=>`<text x="0" y="${y(n)+4}">${n}%</text><path d="M40 ${y(n)}H568" stroke="#2b3440" stroke-dasharray="3 4"/>`).join('')
-  const days=Array.from({length:8},(_,i)=>`<text x="${x(start+i*DAY)}" y="192" text-anchor="${i===0?'start':i===7?'end':'middle'}">${date(start+i*DAY)}</text>`).join('')
-  return `<section class="chart"><div class="between"><h2>Weekly trajectory</h2><span class="small">${date(start)} – ${date(end)}</span></div>
-  <div class="legend"><span><i class="key"></i>Remaining</span><span><i class="key ideal"></i>Even pace</span><span><i class="key fore"></i>New plan</span></div>
-  <div class="chartArea" id="chart"><svg class="plot" viewBox="0 0 580 202" preserveAspectRatio="none" font-size="11.5" fill="#98a6b9" role="img" aria-label="Remaining weekly percentage compared with even pacing">
-  <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#62eab9" stop-opacity=".19"/><stop offset="1" stop-color="#62eab9" stop-opacity=".01"/></linearGradient></defs>
-  ${ticks}${days}<path d="M40 12L568 ${y(s.reserve)}" fill="none" stroke="#959fae" stroke-dasharray="5 5" stroke-width="1.6"/>
-  ${data.length?`<polygon points="${x(data[0][0])},168 ${coords} ${last},168" fill="url(#fade)"/><polyline points="${coords}" stroke="#69e4ba" stroke-linejoin="round" stroke-width="2.6" fill="none"/>`:''}
-  <path d="M${last} ${pos} L568 ${y(Math.min(p.wl,s.reserve))}" stroke="#b1a0ff" stroke-dasharray="6 5" stroke-width="2" fill="none"/>
-  <path d="M${last} 10V168" stroke="#69e4ba" stroke-opacity=".4" stroke-dasharray="3 4"/>
-  <circle cx="${last}" cy="${pos}" r="9" fill="#69e4ba33"/><circle cx="${last}" cy="${pos}" r="4.5" stroke="#141a22" stroke-width="2" fill="#69e4ba"/>
-  </svg></div>
-  <div class="between foot"><span>${Math.abs(p.gap)<.1?'Right on target':`<b>${num(Math.abs(p.gap))} pts</b> ${p.gap>0?'less':'more'} used than even pace`}</span>${go('Guide','How it works')}</div></section>`
+let calendar
+const tasks=['Plan','Build','Debug','Review']
+const costFor=name=>p.ratio && stats[name]?.cost ? stats[name].cost*p.ratio/100 : null
+function promptCount(amount,name=model){
+  if(amount<.0001)return '0'
+  const cost=costFor(name)
+  if(!cost)return 'Learning'
+  return amount<cost?'Under 1':'≈ '+Math.round(amount/cost)
 }
 function advice(){
- if(!p.ready||error)return 'Waiting for a fresh reading before planning your next task.'
- if(p.blocked)return 'Check Codex Usage before continuing. Included work may be blocked or switch to paid credits.'
- if(!p.need)return 'You’ve hit your weekly goal. Save larger tasks for the next reset.'
- if(p.redeem&&p.credit)return 'Both limits are low. Review your earned reset before starting another large task.'
- if(p.low||stats[model]?.large>p.fl&&p.fl!=null)return 'Save a checkpoint before a large task. Start with a short, testable step.'
- if(p.risk)return 'Even full windows may leave some allowance unused. Prioritize useful work now.'
- if(p.target===0)return 'You’ve covered this session’s share. It’s a good time to stop or save a checkpoint.'
- if(p.sessionGoal>p.ratio)return 'Your planned sessions may be too few. Add another work window in Settings.'
- if(p.state==='Expiry plan')return (p.gap< -2?'You’re ahead of the weekly pace. ':p.gap>2?'You have room for more work. ':'')+'Leave time to bring both limits low before expiry.'
- if(p.gap< -2)return 'You’ve used more than an even share. A lighter session will keep room for later.'
- if(p.gap>2)return 'You have room for a longer session. Pick a task you can finish and test.'
- return 'You’re close to your target. Keep your normal working rhythm.'
+  if(!p.ready||error)return 'Waiting for a fresh reading.'
+  if(p.blocked)return 'Check Codex Usage before continuing. Further work could use purchased credits.'
+  if(!p.need)return 'You’ve reached your weekly goal.'
+  if(p.low||p.fl!=null&&stats[model]?.large>p.fl)return 'Save your work before a big request. A large prompt could use the rest of your allowance.'
+  if(calendar.unallocated>.05)return 'Your available hours may be too short to reach your weekly goal.'
+  if(calendar.today.amount<.05)return 'You can stop for today. Pace will recalculate tomorrow.'
+  return 'Watch the weekly percentage above. Stop when it reaches today’s target.'
+}
+function range(start,end){
+  return time(start)+' – '+(new Date(end*1000).getHours()===0&&new Date(end*1000).getMinutes()===0?'midnight':time(end))
+}
+function todayView(){
+  const {today,spent}=calendar
+  const amount=today.amount
+  const total=spent+amount
+  const closed=today.end<=today.from
+  const count=promptCount(amount)
+  const title=!p.need?'Weekly goal reached':closed?'No hours left today':amount<.05?'Today’s goal reached':'Still to use today'
+  const windows=today.slots.map((slot,i)=>`<div class="row slot"><span>${range(slot.start,slot.end)}</span><b class="purple">${slot.start<d.five.resetsAt?'Current · ':'Estimated · '}${slot.balance}% left</b></div>`).join('')
+  return `<div class="grid split"><section class="stack plan">
+    <div class="between"><h2>${title}</h2>${go('Settings','Edit hours')}</div>
+    <div class="flex numbers"><div class="big">${percent(amount)}</div><span class="muted">of your weekly limit</span></div>
+    <div class="between"><span>Weekly balance now <b>${p.wl}%</b></span><span>Aim for <b class="mint">${percent(today.goal)} left</b></span></div>
+    <div class="progress"><div style="width:${total?100*spent/total:100}%"></div></div>
+    <div class="between small"><span>${percent(spent)} used today</span><span>${percent(total)} planned today</span></div>
+    <p>${advice()}</p>
+  </section><section class="stack"><h2>${count==='Learning'?'Learning your prompt size':count==='Under 1'?'Less than one typical prompt':count+' more prompts'}</h2>
+    <p>${esc(nameOf(model))} · ${costFor(model)?'About '+percent(costFor(model))+' of the week per prompt.':'Needs five measurable prompts and a visible change in usage.'}</p>
+    <div class="foot"><h3>${closed?'Outside your hours':d.five?'5-hour windows today':'Available today'}</h3>
+    ${closed?'See This week for your next work time.':windows||range(today.from,today.end)}
+    ${windows?'<p class="small">Later windows assume you start as soon as you’re free. Times can shift.</p>':''}</div>
+  </section></div>`
+}
+function weekView(){
+  const cost=costFor(model)
+  let cumulative=0
+  const rows=calendar.days.map((row,i)=>{
+    const prior=cumulative
+    cumulative+=row.amount
+    const prompts=cost?Math.round(cumulative/cost)-Math.round(prior/cost):null
+    const label=i?new Date(row.day*1000).toLocaleDateString('en-US',{weekday:'short',day:'numeric',month:'short'}):'Today'
+    return `<tr><td>${label}</td><td>${row.from<row.end?range(row.from,row.end):'No time left'}</td><td><span class="bar" style="width:${90*row.amount/Math.max(1,...calendar.days.map(r=>r.amount))}px"></span>${percent(row.amount)}</td><td>${prompts==null?'—':prompts}</td><td>${percent(row.goal)}</td></tr>`
+  }).join('')
+  return `<section class="stack"><div class="between"><h2>By ${full(d.week.resetsAt)}</h2>${go('Settings','Edit goal & hours')}</div>
+  <div class="summary"><div><small>Weekly balance to spend</small><h2 class="mint">${percent(p.need)} · finish at ${s.reserve}%</h2></div><div><small>Prompts to your goal</small><h2>${promptCount(p.need)}</h2></div><div><small>Prompts to reach 0%</small><h2>${promptCount(p.wl)}</h2></div></div>
+  <table><thead><tr><th>Day</th><th>Time left to work</th><th>Use from weekly limit</th><th>≈ Prompts</th><th>End day with</th></tr></thead><tbody>${rows}</tbody></table>
+  <p>${esc(nameOf(model))} · ${cost?'Prompt counts are rounded. Larger tasks can use much more.':'Learning your average cost.'} Longer evenings get a larger share. Your plan updates after each sync.</p></section>`
 }
 function overview(){
- const a=stats[model],count=p.shortTarget!=null&&a?.cost?Math.floor(p.shortTarget/a.cost):null
- const canPlan=p.ready&&!error
- const pace=canPlan?`<div class="grid split">${chart()}<section class="plan">
- <div class="between"><h2>Work budget</h2>${badge(p.state,p.risk||p.blocked||p.low)}</div>
- <div class="flex numbers"><div class="big">${num(p.daily)}<span>%</span></div><span class="muted">of your week / day</span></div>
- <p>${p.state==='Expiry plan'?`Reach ${s.threshold}% weekly by ${full(p.bonus.deadline)}.`:p.remaining<DAY?'For the time left before reset.':`Aim for ${s.reserve}% left by ${full(d.week.resetsAt)}.`}</p>
- <div class="rows"><div class="row"><span class="muted">${d.five?'More this window':'Next 24 hours'}</span><b>${num(p.target)} weekly pts</b></div>
- ${p.shortTarget!=null?`<div class="row"><span class="muted">Of the 5-hour limit</span><b class="purple">${percent(p.shortTarget)}</b></div>`:''}
- <div class="row"><span class="muted">${count!=null?'Estimated prompts':'Weekly points to use'}</span><b>${count==null?num(p.need):p.target===0?'0':count<1?'Under 1 typical':'≈ '+count}</b></div></div>
- <div class="foot">${advice()}</div></section></div>`:'<div class="note">'+advice()+'</div>'
- return `<div class="grid">${meter(d.week,true)}${meter(d.five,false)}</div>${pace}
- ${d.count>0?`<section class="between strip"><div class="flex"><span class="symbol warn">${icon('Resets',21)}</span><div><h3>${esc(p.credit?.title||'Earned reset')} <small> · ${d.count} available</small></h3><p>${creditText()} ${d.armed?' · Auto-use at '+d.armedAt+'%':' · Manual use'}</p></div></div>${go('Resets','Review')}</section>`:''}
- <section class="between strip"><div class="flex"><span class="symbol purple">${icon('Models',21)}</span><div><h3>${esc(nameOf(model))} <small> · ${s.mode==='auto'?'Adaptive':'Pinned'}</small></h3><p>${a?.cost?`≈ ${num(a.cost)} five-hour points per prompt · ${a.measured} observed turns`:'Learning prompt cost · needs 5 measurable turns'}${canPlan&&p.ratio?` · ${num(p.ratio)} weekly pts per full window`:''}</p></div></div><div class="flex">${select('task',['Plan','Build','Debug','Review'],s.task)}${go('Models','Compare')}</div></section>
- ${canPlan&&p.cap!=null?`<div class="between small"><span>≈ ${num(p.need/p.ratio)} full windows of work left to reach your goal · Up to ${p.future} new windows before reset</span>${go('Guide','See estimate')}</div>`:''}`
+  const view=s.period==='week'
+  return `<div class="grid">${meter(d.week,true)}${meter(d.five,false)}</div>
+  ${p.ready&&!error?`<div class="between"><div class="switch"><button data-view="today" aria-pressed="${!view}">Today</button><button data-view="week" aria-pressed="${view}">This week</button></div>
+  <div class="flex"><span class="small">Forecast using</span>${select('mode',[['auto','Auto · '+nameOf(model)],...picks()],s.mode)}${go('Models','Compare')}</div></div>
+  ${view?weekView():todayView()}
+  ${calendar.unallocated>.05?`<div class="note">Even with full use of each available window, about ${percent(calendar.unallocated)} of your week may go unused above your goal.</div>`:''}`:`<div class="note">${advice()} ${link('usage','Check Codex Usage')}</div>`}
+  ${d.count>0?`<section class="between strip"><div class="flex"><span class="symbol warn">${icon('Resets',21)}</span><div><h3>${esc(p.credit?.title||'Earned reset')} <small> · ${d.count} available</small></h3><p>${creditText()} ${d.armed?' · Auto-use at '+d.armedAt+'%':' · Manual use'}</p>
+  ${calendar?.milestone?`<p>${calendar.earlyTotal?'To use this reset, bring both limits down to':'No time scheduled to reach'} ${s.threshold}% by ${full(calendar.milestone.deadline)}. Weekly goal · ${s.reserve}% left.</p>`:''}</div></div>${go('Resets','Review')}</section>`:''}
+  <div class="between small"><span>One prompt means one message you send. Extra tool calls count as part of that prompt.</span>${go('Guide','How it works')}</div>`
 }
+const grades=['Choose a score','1 · Unusable','2 · Major changes','3 · Some changes','4 · Almost right','5 · Exactly right']
 function comparison(){
- const rows=[...new Set([...Object.keys(stats),sol,astra,'gpt-6.2-sol|high','gpt-6.2-sol|xhigh',model])]
- return `<section class="stack"><div class="between"><div><div class="label mint">Suggested for ${s.task}</div><h2>${esc(nameOf(model))}</h2></div><div class="flex">${select('task',['Plan','Build','Debug','Review'],s.task)}${select('mode',[['auto','Adaptive'],...picks()],s.mode)}</div></div>
- <p>Adaptive starts with Sol Medium for planning, debugging and reviews, and Astra Medium for builds. When low, it favors Sol. Rate two or more trials per candidate for the same task to personalize picks. Switch models in Codex yourself.</p></section>
- <section class="stack"><div class="between"><h2>Your model history</h2><small>Last 35 days · this computer</small></div>
- <table><thead><tr><th>Model and effort</th><th>Turns</th><th>Median tokens</th><th>Median time</th><th>Avg. 5h points</th><th>${s.task} rating</th></tr></thead>
- <tbody>${rows.map(n=>{
- const a=stats[n],ratings=s.ratings.filter(r=>r.task===s.task&&r.name===n)
- return `<tr><td class="${model===n?'mint':''}">${esc(nameOf(n))}</td><td>${a?.n||0}</td><td>${a?.median.toLocaleString()||'—'}</td><td>${a?num(a.minutes)+' min':'—'}</td><td>${a?.cost?num(a.cost)+' · n='+a.measured:'—'}</td><td>${ratings.length?num(mean(ratings.map(r=>r.rating)))+' / 5':'—'}</td></tr>`}).join('')}</tbody></table>
- <p class="small">Allowance estimates need at least five measured turns. Readings are rounded, may miss the start of a prompt and may include other activity. Token totals include cached input. Compare similar tasks at the same speed. ${d.logs.partial?'Some files were unavailable.':''}</p></section>
- <section class="stack"><h2>Rate a ${s.task.toLowerCase()} trial</h2><p>Try the same brief from the same starting point with two settings. Rate how well each result matched your intent and count the follow-up fixes.</p>
- <div class="form"><label>Model and effort${select('trial',picks(),model)}</label><label>Quality${select('rating',[1,2,3,4,5],4)}</label><label>Fixes${select('fixes',[0,1,2,3,4,5],0)}</label><button class="primary" data-act="rate">Save rating</button></div>
- ${s.ratings.length?`<div class="between foot"><span>${s.ratings.length} saved · Last trial was ${esc(nameOf(s.ratings.at(-1).name))} for ${s.ratings.at(-1).task}</span><button class="link" data-act="undo">Undo last</button></div>`:''}</section>`
+  const options=picks()
+  const rows=[...new Set([s.leftModel,s.rightModel,...Object.keys(stats),...s.ratings.map(r=>r.name)])]
+  const table=rows.map(n=>{
+    const data=stats[n]
+    const scores=s.ratings.filter(r=>r.name===n&&r.task===s.task)
+    return `<tr><td>${esc(nameOf(n))}</td><td>${data?.n||0}</td><td>${percent(data?.cost)}</td><td>${percent(costFor(n))}</td><td>${scores.length?num(mean(scores.map(r=>r.rating)))+'/5':'—'}</td></tr>`
+  }).join('')
+  function card(k){
+    const name=s[k],data=stats[name]
+    return `<section class="stack"><div class="between">${select(k,options,name)}${name===model?badge('In use for estimates'):''}</div>
+      <div class="row"><span>Weekly cost per prompt</span><b class="mint">${costFor(name)?'≈ '+percent(costFor(name)):'Learning'}</b></div>
+      <div class="row"><span>Prompts left in today’s plan</span><b>${calendar?promptCount(calendar.today.amount,name):'—'}</b></div>
+      <div class="row"><span>Prompts to weekly goal</span><b>${calendar?promptCount(p.need,name):'—'}</b></div>
+      <div class="between"><small>${data?.measured||0} measured prompts${!costFor(name)?' · Needs 5 and a usage change':''}</small><button data-pin="${k}">Use for forecast</button></div></section>`
+  }
+  const history=s.ratings.map((r,i)=>`<div class="row saved"><div><b>${esc(nameOf(r.name))} · ${esc(r.task)}</b><p>${r.rating}/5 · ${grades[r.rating].slice(4)} · ${r.fixes} follow-up corrections ${r.at?' · '+full(r.at):' · Earlier rating'}</p></div><button data-remove="${i}">Remove</button></div>`).reverse().join('')
+  return `<section class="stack"><div class="between"><h2>Task and forecast model</h2><div class="flex">${select('task',tasks,s.task)}${select('mode',[['auto','Auto · '+nameOf(model)],...options],s.mode)}</div></div>
+  <p>Choose two models below. Changing the forecast updates Pace’s estimates. Select the actual model and effort in Codex.</p></section>
+  <div class="grid">${card('leftModel')}${card('rightModel')}</div>
+  <section class="stack"><h2>Rate an answer you received</h2>
+  <p>Choose the model and effort you used in Codex. Score how well its answer matched your request. Count extra messages you sent to correct mistakes.</p>
+  <div class="form"><label>Model and effort${select('trial',options,model)}</label><label>How good was the answer?${picker('rating',grades,'Answer score')}</label><label>Corrections requested${picker('fixes',Array.from({length:21},(_,i)=>String(i)),'Corrections requested')}</label><button class="primary" data-act="rate">Save rating</button></div>
+  <p class="small">This rating is for ${s.task}. Auto starts using your feedback once two models each have two ratings for this task. Better answers and fewer corrections help a model rank higher.</p>
+  ${history?`<h3>Saved ratings (${s.ratings.length})</h3><div class="history">${history}</div>`:''}</section>
+  <section class="stack"><h2>Your last 35 days</h2><p>One completed request counts as one prompt, even when Codex runs several tools. Each cost is the average share of that limit used by one prompt.</p>
+  <table><thead><tr><th>Model and effort</th><th>Prompts</th><th>5-hour cost</th><th>Weekly cost</th><th>${s.task} score</th></tr></thead><tbody>${table}</tbody></table>
+  <p class="small">A dash means there’s too little data. Pace needs five measurable prompts and a change in usage. Different tasks, rounding and other activity can affect averages. ${d.logs.partial?'Some local files were unavailable.':''}</p></section>`
 }
+
 function creditText(){
  if(!p.credit)return 'Open Usage to review any offers without details.'
  if(p.redeem&&!error)return 'Both limits are low enough. Review the earliest expiry before using a reset.'
@@ -133,18 +167,27 @@ function resets(){
  <div class="grid"><section class="stack"><h2>When to use a reset</h2><p>Both windows must have <b>${s.threshold}% or less left</b>. Pace rechecks them before redeeming. You can approve automatic use once for a specific expiring credit. The threshold is locked when you enable it. Only Codex decides which windows reset.</p>
  <div class="row"><span class="muted">Weekly remaining</span><b>${percent(p.wl)}</b></div><div class="row"><span class="muted">Five-hour remaining</span><b>${percent(p.fl)}</b></div>${go('Settings','Change threshold')}</section>
  <section class="stack"><h2>Planning around expiry</h2>
- <p>${p.bonus&&!p.redeem&&!error?`For the first expiring reset, aim to use at least ${num(p.bonus.cost)} weekly points by ${full(p.bonus.deadline)}. That averages ${num(p.bonus.daily)} points a day. ${p.bonus.possible?'The five-hour window also needs to be low at redemption.':'Your estimated window capacity may be too small.'}`:'Pace keeps earned resets separate from your current allowance until Codex confirms a redemption. It recalculates your budget using the new timers.'}</p>
+ <p>${p.bonus&&!p.redeem&&!error?`For the first expiring reset, aim to use at least ${num(p.bonus.cost)} weekly points by ${full(p.bonus.deadline)}. ${p.bonus.possible?'The five-hour window also needs to be low at redemption.':'Your estimated window capacity may be too small.'}`:'Pace keeps earned resets separate from your current allowance until Codex confirms a redemption. It recalculates your budget using the new timers.'}</p>
  ${p.bonus&&p.wl>s.threshold+p.bonus.finalWindow?`<p>For a fresh final window, start with about <b>${num(s.threshold+p.bonus.finalWindow)}% weekly left</b>. Using ${100-s.threshold}% of that window could then bring both limits near ${s.threshold}%. Leave time to verify before expiry.</p>`:''}
  <p>Expiry reminders appear within 24 hours when alerts are enabled. Pace must be running. A credit can expire unused if the thresholds aren’t met.</p></section></div>`
+}
+function hours(from,to){
+  const values=[]
+  for(let i=from;i<=to;i+=15){
+    const label=i===1440?'Midnight':time(new Date(2026,0,1,0,i).getTime()/1000)
+    values.push([i,label])
+  }
+  return values
 }
 function settings(){
  const row=(k,title,note,values)=>`<div class="row"><div><h3>${title}</h3><p>${note}</p></div>${values?select(k,values,s[k]):`<input type="checkbox" aria-label="${title}" id="${k}" ${s[k]?'checked':''}>`}</div>`
  return `${d?`<section class="stack"><h2>Planning</h2>
  ${row('reserve','Weekly goal','How much you want left immediately before reset.',[0,1,2,3,5,10].map(x=>[x,x+'%']))}
- ${row('sessions','Active 5-hour windows per day','Divide the remaining work across this many sessions. Each window counts down from its first reading.',[[1,'1 per day'],[2,'2 per day'],[3,'3 per day'],[4,'4 per day'],[0,'Continuous']])}
+ ${row('begin','Free from','Daily start time in your local time zone.',hours(0,s.finish-15))}
+ ${row('finish','Finish by','Choose midnight to use the whole evening.',hours(s.begin+15,1440))}
  ${row('warning','Large task warning','Show a caution when either window is at or below this level.',[5,10,15,20,25].map(x=>[x,x+'%']))}
  ${row('threshold','Earned reset threshold','Both windows must be at or below this level.',[0,1,5,10,15,20,25].map(x=>[x,x+'%']))}
- ${row('planCredits','Plan for expiring resets','Raise the work budget when needed to reach the threshold before expiry. This does not enable redemption.')}
+ ${row('planCredits','Plan for expiring resets','Plan extra work before expiry when both balances need to reach the reset threshold. This does not enable redemption.')}
  ${row('ratio','Weekly points per full 5-hour window','Leave on automatic to adapt to your recent readings.',[[0,'Auto · '+num(p.observed.ratio)],...Array.from({length:100},(_,i)=>[i+1,''+(i+1)])])}</section>
  <section class="stack"><h2>Reminders</h2>${row('alerts','Windows notifications','Low limits, capacity risks, resets, pace reminders and expiring credits while Pace runs.') }
  ${row('tray','Keep running on close','Double-click the Pace tray icon to return. Right-click it to quit.')}
@@ -155,8 +198,9 @@ function guide(){
  const a=p?.observed
  const topics=[
  ['Is there a fixed five-hour to weekly ratio?',`OpenAI doesn’t publish a guaranteed conversion. Pace groups readings by both reset times, keeps windows with at least 20 five-hour points of movement and divides total weekly change by total five-hour change. It uses up to 20 recent qualifying windows and needs at least two. Rounding, plan changes, shared work and concurrent sessions can move the estimate. ${a?.ratio?'Your observed range is '+num(a.low)+'–'+num(a.high)+' weekly points per full window.':''}`],
- ['Can I still use my allowance?',`Pace counts the current five-hour balance plus every new five-hour window that could start before the weekly reset. It assumes immediate restarts, no downtime and full use even in a partial last window. This optimistic capacity estimate can overstate what you can do. If it falls below your target, you may finish with unused allowance. No earned resets are assumed. Tools and breaks take time.`],
- ['What does my work budget mean?',`A point is 1% of a full window. Pace divides remaining weekly points above your goal by the time left, capped at the remaining total. By default Pace assumes one active window per day and subtracts work since the first reading of this window. Adjust active windows in Settings or choose Continuous to spread work evenly over all remaining hours. If later windows may be insufficient, the current target rises. An expiry plan allows up to three hours to redeem before expiry. The daily figure is a rolling 24-hour pace, including sleep. Budget prompts are based on the selected model’s average observed five-hour change. You can overshoot with a single large request.`],
+ ['How much should I use today?', 'Today splits your weekly balance across the work hours in Settings. A short final evening gets a smaller share. Pace subtracts usage since today’s first reading and moves missed work to later days. If you use 10% of your week starting at 52%, stop at 42%.'],
+ ['How are prompts counted?', 'A prompt is a request you send. Pace counts completed requests in local Codex history. Tool calls inside one reply count together. A follow-up correction is another prompt. Pace estimates weekly cost from average five-hour use per prompt and your measured conversion.'],
+ ['How do resets affect my day?', 'The weekly goal is what you want left at the regular reset. A separate checkpoint can bring both balances low enough to spend an earned reset before it expires. Pace estimates possible windows within your hours, assuming you can use even a partial window fully. Check live balances before starting a big task.'],
  ['What happens at zero or mid-task?',`OpenAI says eligible requests can use purchased credits after included usage runs out. There is no guarantee of uninterrupted completion or automatic resumption. Save a checkpoint and ask for a short handoff before a large change. Check the usage page and review unfinished work before continuing. Pace waits for fresh readings after a reset and never assumes the new balance.`],
  ['Does Astra Medium equal Sol High?',`No published equivalence. At Standard speed, the published purchased-credit rates for GPT-6.3 Astra are four times GPT-6.2 Sol’s for equal input, cached input and output. Included usage can differ. Fast mode is listed at twice Standard for both. Model, context, effort, caching, tools and task length all matter. Compare actual outcomes in Models. Ratings subtract half a point per fix, then 0.05 per observed five-hour point (0.3 when low). An unmeasured cost has no penalty.`],
  ['What does Pace access?',`The signed-in Codex app server supplies account limits and reset credits. Pace scans matching local session metadata from the last 35 days for timestamps, usage, models, effort and token totals. Gaps in session history stay unmeasured. Local settings, credit details, readings and a small status summary remain on this PC. GitHub receives normal release checks. No prompt text, account data or usage goes to the public repository.`]]
@@ -165,27 +209,18 @@ function guide(){
  <section class="stack"><h2>Official OpenAI documentation</h2><div class="flex" style="flex-wrap:wrap;gap:24px">${link('pricing','Limits and pricing')}${link('models','Choosing models')}${link('server','App server')}${link('usage','My usage')}</div></section>`
 }
 function render(){
+ closePicker()
  header()
  $('tooltip').hidden=true
  $('alert').innerHTML=error?`<div class="between note"><span>${esc(error)} ${d?'Showing the last reading.':''}</span><button data-act="refresh">Retry</button></div>`:''
- const title=({Overview:'Usage overview',Models:'Model lab',Resets:'Reset credits',Guide:'Usage guide',Settings:'Settings'})[tab]
+ const title=({Overview:'Usage overview',Models:'Compare models',Resets:'Reset credits',Guide:'Usage guide',Settings:'Settings'})[tab]
  if(d){
-  p=plan(d,s,now());model=choose(s,stats,p)
+  p=plan(d,s,now());model=choose(s,stats,p);calendar=p.ready&&!error?schedule(d,s,p,now()):null
  }
  let html=tab==='Guide'?guide():tab==='Settings'?settings():!d?`<section class="empty stack"><h2>${error?'Codex unavailable':'Reading your limits…'}</h2><p>${error?'Open Codex and sign in with ChatGPT. Pace requires a recent Codex desktop installation or codex.exe on PATH.':'Connecting to your local Codex app server'}</p>${error?link('usage','Open Usage'):''}</section>`:tab==='Overview'?overview():tab==='Models'?comparison():resets()
  $('main').innerHTML=`<div class="between title"><h1>${title}</h1>${d?`<div class="flex small"><i class="dot ${error?'warn':'mint'}"></i>${error?'Last reading':'Synced'} ${time(d.now)} · Local time</div>`:''}</div>`+html
  tick()
- if($('chart')){
-   $('chart').onmousemove=e=>{
-    if(!pointsForHover.length)return
-    const rect=$('chart').getBoundingClientRect()
-    const at=d.week.resetsAt-WEEK+WEEK*((e.clientX-rect.left)*580/rect.width-40)/528
-    let nearest=pointsForHover.reduce((a,b)=>Math.abs(a[0]-at)<Math.abs(b[0]-at)?a:b)
-    let tip=$('tooltip');tip.hidden=false;tip.textContent=full(nearest[0])+' · '+(100-nearest[4])+'% left'
-    tip.style.left=Math.min(innerWidth-220,e.clientX+10)+'px';tip.style.top=e.clientY-45+'px'
-   }
-   $('chart').onmouseleave=()=>$('tooltip').hidden=true
- }
+
 }
 function tick(){
  let t=now()
@@ -196,7 +231,7 @@ function tick(){
 }
 function reminders(previous){
  const t=now()
- let summary=`Pace reading at ${new Date(d.now*1000).toISOString()}. Weekly ${percent(p.wl)} left, reset ${full(d.week?.resetsAt)}. Five-hour ${percent(p.fl)} left, reset ${full(d.five?.resetsAt)}. ${p.ready?p.state+'. Daily target '+num(p.daily)+' weekly points. '+advice():'Waiting for new limits.'} ${d.count>0?creditText():''}`
+ let summary=`Pace reading at ${new Date(d.now*1000).toISOString()}. Weekly ${percent(p.wl)} left, reset ${full(d.week?.resetsAt)}. Five-hour ${percent(p.fl)} left, reset ${full(d.five?.resetsAt)}. ${p.ready?'Today, use '+percent(calendar.today.amount)+' of the week to finish at '+percent(calendar.today.goal)+'. '+advice():'Waiting for new limits.'} ${d.count>0?creditText():''}`
  send('summary',summary)
  if(!s.alerts)return
  const notify=(id,text,interval=21600)=>{
@@ -206,30 +241,42 @@ function reminders(previous){
  if(d.items.some(c=>c.expiresAt>t&&c.expiresAt-t<=DAY))notify('expiry','An earned reset expires within 24 hours. Review Resets in Pace.')
  else if(p.redeem&&p.credit)notify('redeem','Both limits are low. You have a reset to review.')
  else if(p.ready&&(p.low||p.blocked))notify('low',advice())
- else if(p.ready&&p.risk)notify('risk',advice())
- else if(previous&&previous.key===d.key&&[d.week,d.five].some((w,i)=>w&&w.resetsAt>t&&[previous.week,previous.five][i]?.resetsAt<=t))notify('reset','Codex reports a new limit window. Check your updated work budget.',3600)
- else if(p.ready&&p.gap>5)notify('pace','You have room for about '+num(p.daily)+' weekly points in the next day.',86400)
+ else if(p.ready&&(p.risk||calendar.unallocated>.05))notify('risk',advice())
+ else if(previous&&previous.key===d.key&&[d.week,d.five].some((w,i)=>w&&w.resetsAt>t&&[previous.week,previous.five][i]?.resetsAt<=t))notify('reset','Codex reports a new limit window. Check today’s updated target.',3600)
+ else if(p.ready&&calendar.today.amount>0&&calendar.today.from===t&&p.gap>5)notify('pace','You have room for about '+percent(calendar.today.amount)+' of your weekly allowance today.',86400)
 }
 document.addEventListener('click',e=>{
  let b=e.target.closest('button')
  if(!b)return
+ if(b.dataset.picker){openPicker(b);return}
  let {act,tab:next,link:to,redeem,arm}=b.dataset
  if(arm!=null&&!syncing){const id=d.items[+arm]?.id;send('arm',!id||id===d.armed?'':id,{key:d.key,threshold:s.threshold})}
+ if(b.dataset.view){s.period=b.dataset.view;save();render()}
+ if(b.dataset.pin){$('mode').value=s[b.dataset.pin];$('mode').dispatchEvent(new Event('change',{bubbles:true}));toast('Forecast updated')}
+ if(b.dataset.remove!=null){
+   const index=Number(b.dataset.remove)
+   s.ratings.splice(index,1);save();render();toast('Rating removed')
+ }
  if(next){tab=next;render();window.scrollTo(0,0)}
  if(to)send('link',to)
  if(redeem!=null&&p.redeem&&!syncing&&!error)send('redeem',d.items[+redeem].id,{key:d.key,threshold:s.threshold})
  if(act==='refresh'&&!syncing){lastRefresh=now();send('refresh')}
- if(act==='rate'){s.ratings.push({name:$('trial').value,task:s.task,rating:+$('rating').value,fixes:+$('fixes').value});save();render();toast('Trial saved')}
- if(act==='undo'){s.ratings.pop();save();render();toast('Last trial removed')}
+ if(act==='rate'){
+   const rating=Number($('rating').value)
+   if(!rating){toast('Choose how well the answer matched your request.');$('rating').focus();return}
+   s.ratings.push({name:$('trial').value,task:s.task,rating,fixes:Number($('fixes').value),at:now()})
+   save();render();toast('Saved '+rating+'/5 for '+s.task)
+ }
  if(act==='check'){updateText='Checking GitHub…';render();send('check')}
  if(act==='install'){updating=true;updateText='Downloading and verifying the update…';render();send('install')}
  if(act==='dot')send('copy','Please set up a daily reminder for me at 6 PM local time. On my connected Windows computer read only %LOCALAPPDATA%\\Pace\\status.txt. If it is less than 10 minutes old, notify me on mobile of my Codex usage, today’s work target, and any reset expiring soon. If missing or older, remind me to open Pace. Never redeem credits or start work for me.')
 })
 document.addEventListener('change',e=>{
  const el=e.target,k=el.id
+ const draft=tab==='Models'&&$('trial')?['trial','rating','fixes'].map(id=>[id,$(id).value]):[]
  if(!Object.hasOwn(defaults,k))return
  s[k]=el.type==='checkbox'?el.checked:typeof defaults[k]==='number'?Number(el.value):el.value
- save();render();toast('Saved')
+ save();render();for(const [id,v] of draft)restoreField(id,v);toast('Saved')
 })
 window.chrome.webview.addEventListener('message',({data:m})=>{
  if(m.type==='version'){version=m.version;if(['Models','Resets','Guide','Settings'].includes(m.previewTab))tab=m.previewTab;return}
@@ -254,7 +301,7 @@ window.chrome.webview.addEventListener('message',({data:m})=>{
  const draft=tab==='Models'&&$('trial')?['trial','rating','fixes'].map(k=>[k,$(k).value]):[]
  render()
  if(open.length)document.querySelectorAll('details').forEach((el,i)=>el.open=open[i])
- if(prev?.key===d.key)for(let [k,v] of draft)$(k).value=v
+ if(prev?.key===d.key)for(let [k,v] of draft)restoreField(k,v)
  reminders(prev)
  if(d.auto)send('notify',d.outcome==='reset'||d.outcome==='alreadyRedeemed'?'Automatic reset confirmed. Usage refreshed.':'Auto-use stopped. Review the reset in Pace.')
  if(d.outcome)toast(({reset:'Reset applied. Usage refreshed.',alreadyRedeemed:'Already applied. Usage refreshed.',noCredit:'No credit available.',nothingToReset:'No window eligible.',ineligible:'Your current readings do not meet the reset conditions.'})[d.outcome]||'Review the outcome in Codex Usage.')

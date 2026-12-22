@@ -107,3 +107,67 @@ function choose(s,stats,p){
   return scores.length>=2?scores.sort((a,b)=>b[1]-a[1])[0][0]:fallback
 }
 if(typeof module!=='undefined')module.exports={plan,estimate,models,choose,sol,astra,WEEK,DAY,FIVE}
+
+// Split the remaining week into local calendar days, including the partial reset day.
+// Keep today's share anchored to the first reading so it falls as work is completed.
+function schedule(d,s,p,at){
+  const midnight=new Date(at*1000)
+  midnight.setHours(0,0,0,0)
+  const startOfDay=midnight.getTime()/1000
+  const reset=d.week.resetsAt
+  const first=p.points.find(r=>r[0]>=startOfDay && r[0]<=at && Math.abs(r[2]-reset)<120)
+  const spent=Math.max(0,d.week.usedPercent-(first?.[4]??d.week.usedPercent))
+  const days=[]
+  const clock=(offset,minutes)=>{
+    const local=new Date(midnight)
+    local.setDate(local.getDate()+offset)
+    local.setMinutes(minutes)
+    return local.getTime()/1000
+  }
+  let refresh=d.five?.resetsAt
+  let balance=p.fl
+  for(let i=0;i<9 && clock(i,0)<reset;i++){
+    const start=Math.max(clock(i,s.begin),reset-WEEK)
+    const end=Math.min(clock(i,s.finish),reset)
+    const from=Math.max(start,at)
+    const hours=Math.max(0,end-Math.max(start,first?.[0]??at))/3600
+    const slots=[]
+    let capacity=0
+    if(end>from && d.five){
+      let cursor=from
+      while(cursor<end){
+        if(refresh<=cursor){
+          refresh=cursor+FIVE
+          balance=100
+        }
+        slots.push({start:cursor,end:Math.min(end,refresh),balance})
+        capacity+=balance*p.ratio/100
+        cursor=refresh
+        balance=0
+      }
+    }
+    days.push({day:clock(i,0),start,end,from,hours,slots,
+      capacity:end<=from?0:d.five&&p.ratio?capacity:Infinity})
+  }
+  const today=days[0]
+  const milestone=s.planCredits && p.credit?.expiresAt<reset && p.bonus?.possible && !p.redeem ? p.bonus : null
+  const totalHours=days.reduce((sum,row)=>sum+row.hours,0)
+  const earlyHours=days.map(row=>milestone?Math.min(row.hours,Math.max(0,milestone.deadline-row.start)/3600):0)
+  const earlyTotal=earlyHours.reduce((a,b)=>a+b,0)
+  let assigned=spent,elapsed=0,early=0
+  let leftToUse=p.need
+  for(const [i,row] of days.entries()){
+    elapsed+=row.hours
+    early+=earlyHours[i]
+    const normal=totalHours?(p.need+spent)*elapsed/totalHours:0
+    const beforeCredit=earlyTotal?(milestone.cost+spent)*early/earlyTotal:0
+    const later=days.slice(i+1).reduce((sum,r)=>sum+r.capacity,0)
+    const desired=Math.max(normal,beforeCredit)-assigned
+    row.amount=Math.min(row.capacity,leftToUse,Math.max(0,desired,leftToUse-later))
+    leftToUse-=row.amount
+    assigned+=row.amount
+    row.goal=p.wl-(p.need-leftToUse)
+  }
+  return {days,today,spent,unallocated:leftToUse,milestone,earlyTotal}
+}
+if(typeof module!=='undefined')module.exports.schedule=schedule

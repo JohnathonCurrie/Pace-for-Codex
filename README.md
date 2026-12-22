@@ -15,7 +15,7 @@ Pace refreshes the allowance roughly every two minutes while running. Times are 
 
 ## Forecasts
 
-The weekly goal defaults to 1% remaining. The daily target is the remaining spend above the reserve divided by days left, capped at the spend itself. The window target splits that work across planned sessions and subtracts work observed in the current window. Continuous mode uses the time left in the current window. Budget forecasts update as you work or take time off.
+The weekly goal defaults to 1% remaining. Today counts work since the first reading of the local day and shows the weekly balance to aim for by the end of the evening. This week spreads work across available hours through reset, with an extra checkpoint for an expiring credit. Set daily start and finish times under Settings. The default is 5 PM to midnight. Hours replace the old active-window count. Future five-hour windows assume you resume as soon as possible.
 
 Pace estimates weekly points per full five-hour window from up to 20 recent groups of readings sharing both reset timestamps, allowing two minutes of drift. It requires at least two groups with 20 or more five-hour points of movement and positive weekly movement. It divides total weekly movement by total five-hour movement and multiplies by 100. No fixed ratio is assumed. The capacity warning assumes back-to-back windows and full consumption even in a partial final window. It is optimistic.
 

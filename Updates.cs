@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 
@@ -11,9 +13,23 @@ static class Updates
     static readonly HttpClient http=new(){Timeout=TimeSpan.FromMinutes(3),MaxResponseContentBufferSize=180_000_000};
     static Updates()=>http.DefaultRequestHeaders.UserAgent.ParseAdd("Pace/"+Version);
     internal record Release(string Tag,string Url,string Digest);
+    static EntityTagHeaderValue? latestTag;
+    static Release? latestRelease;
     public static async Task<Release?> Latest()
     {
-        var r=JsonNode.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest"))!;
+        using var request=new HttpRequestMessage(HttpMethod.Get,$"https://api.github.com/repos/{Repo}/releases/latest");
+        if(latestTag!=null)request.Headers.IfNoneMatch.Add(latestTag);
+        using var response=await http.SendAsync(request);
+        if(response.StatusCode==HttpStatusCode.NotModified)return latestRelease;
+        response.EnsureSuccessStatusCode();
+        var r=JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        latestRelease=ParseRelease(r);
+        latestTag=response.Headers.ETag;
+        return latestRelease;
+    }
+
+    static Release? ParseRelease(JsonNode r)
+    {
         string tag=r["tag_name"]!.ToString();
         if(!tag.StartsWith('v') || !System.Version.TryParse(tag[1..],out var v) || v<=new System.Version(Version))return null;
         var asset=r["assets"]!.AsArray().Single(x=>x?["name"]?.ToString()=="Pace.exe")!;

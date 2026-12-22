@@ -167,3 +167,27 @@ test('look ahead when expiry lands shortly after the regular reset',()=>{
  assert.equal(cal.total,129)
  assert.ok(cal.milestone.deadline<local(26,18))
 })
+
+test('model pickers group newer versions first and list higher efforts above lower ones',()=>{
+ const {orderedModels}=require('../web/engine')
+ const catalog=['gpt-6.3-astra|low','gpt-6.2-sol|ultra','gpt-6.3-astra|medium','gpt-6.10-astra|high','gpt-6.3-astra|high']
+ assert.deepEqual(orderedModels(catalog),[
+   'gpt-6.10-astra|high','gpt-6.3-astra|high','gpt-6.3-astra|medium','gpt-6.3-astra|low','gpt-6.2-sol|ultra'
+ ])
+ assert.equal(catalog[0],'gpt-6.3-astra|low')
+})
+
+test('question costs use similar request lengths when measured and accept older summary rows',()=>{
+ const {taskStats}=require('../web/engine')
+ const learning={
+   recent:[[sol,'Question',[10,0,0,0,10,30,0,0,0,0,0,5,5,5,25,0,0]],
+     [astra,'Question',[5,0,0,0,5,20,0,0,0,0,0]]],
+   older:[[sol,'Question',[1,0,0,0,0,0,0,0,0,0,0]]]
+ }
+ const short=taskStats(learning,'Question',30)
+ assert.equal(short[sol].cost,1)
+ assert.equal(short[sol].sizeMatched,true)
+ assert.equal(short[astra].cost,4)
+ assert.equal(taskStats(learning,'Question',900)[sol].cost,5)
+ assert.equal(taskStats(learning,'Question',3000)[sol].cost,3)
+})

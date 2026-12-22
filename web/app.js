@@ -35,7 +35,7 @@ function nameOf(name){
   let [m,e]=name.split('|')
   return (m.replace(/^gpt-([\d.]+)-(\w+)$/,(_,v,n)=>n[0].toUpperCase()+n.slice(1)+' '+v))+' · '+(e==='xhigh'?'Extra high':(e?e[0].toUpperCase()+e.slice(1):'Unknown'))
 }
-const picks=()=>names().map(n=>[n,nameOf(n)])
+const picks=()=>orderedModels(names()).map(n=>[n,nameOf(n)])
 function toast(t){$('toast').textContent=t;clearTimeout(timeout);timeout=setTimeout(()=>$('toast').textContent='',5000)}
 function save(){if(d)localStorage.setItem('pace-'+d.key,JSON.stringify(s));send('tray',s.tray?'on':'off')}
 function header(){
@@ -51,11 +51,31 @@ function meter(w,weekly){
   <div class="track"><div style="width:${Math.min(100,value)}%"></div></div><div class="between small"><span>${w.usedPercent}% used</span><span>${full(w.resetsAt)}</span></div>`}</section>`
 }
 let calendar
-const taskChoices=[['Plan','Plan a project'],['Research','Research'],['Build','Build from scratch'],['Add','Add a feature'],['Change','Change existing work'],['Debug','Find a bug'],['Fix','Correct an answer'],['Review','Review work'],['Recheck','Check again']]
+const taskChoices=[
+  ['Question','Ask a general question'],
+  ['TaskQuestion','Ask about current work'],
+  ['PlanApp','Plan a new app'],
+  ['Plan','Plan an existing project'],
+  ['Research','Research'],
+  ['Build','Build the first version'],
+  ['Add','Add a feature'],
+  ['Change','Change existing work'],
+  ['Debug','Find a bug'],
+  ['Fix','Correct an answer'],
+  ['Review','Review work'],
+  ['Recheck','Check again'],
+  ['Release','Release existing changes']
+]
 const taskTitle=task=>taskChoices.find(x=>x[0]===task)?.[1]||'General work'
-const cost5=name=>p.byTask[name]?.cost||stats[name]?.cost
+const cost5=name=>p.byTask[name]?.cost||p.related?.[name]?.cost||stats[name]?.cost
 const costFor=name=>p.ratio&&cost5(name)?cost5(name)*p.ratio/100:null
-const sourceFor=name=>p.byTask[name]?.cost?'similar prompts':stats[name]?.cost?'all tasks on this model and effort':''
+function sourceFor(name){
+  const row=p.byTask[name]
+  if(row?.cost)return row.sizeMatched?'similar-length prompts for this task':'similar prompts'
+  const related=p.related?.[name]
+  if(related?.cost)return related.sizeMatched?'similar-length '+p.relatedLabel+' prompts':p.relatedLabel+' prompts while Pace learns this task'
+  return stats[name]?.cost?'all tasks on this model and effort':''
+}
 function nextPrompt(){
   const {name,learned,count}=p.rec
   const row=p.byTask[name]
@@ -64,6 +84,7 @@ function nextPrompt(){
     s.complexity==='Complex'?'For work with many moving parts, start with more reasoning.':
     s.complexity==='Small'?'For a small, clear request, start with moderate effort.':
     p.low?'With little allowance left, split the job into small steps.':
+    ['Question','TaskQuestion'].includes(p.task)?'Start with moderate effort for a straightforward answer.':
     ['Build','Debug','Fix'].includes(p.task)?'Start here for new builds and hard-to-trace mistakes.':
     ['Add','Review','Recheck'].includes(p.task)?'Allow extra reasoning for changes that need checking.':'Start here for a focused plan or revision.'
   const tooBig=p.ready&&(cost5(name)>p.fl&&p.fl!=null||costFor(name)>p.wl)
@@ -73,9 +94,9 @@ function nextPrompt(){
   const label=context?.tagged?'Label':'Detected'
   const detail=automatic?(p.task==='Other'?'Choose a task for a closer match. ':label+' from '+(context.work?'Work':'Codex')+' · '+esc(nameOf(context.name))+'. '):''
   return `<section class="coach">
-    <div class="between"><div class="flex"><h2>Next prompt</h2>${badge(learned?'From your history':'Starting suggestion')}</div>${tab==='Models'?go('Overview','View plan'):go('Models','Compare models')}</div>
+    <div class="between"><div class="flex"><h2>Next prompt</h2>${badge(learned?'From your history':'Starting suggestion')}</div><div class="flex coach-actions"><button class="link" data-act="labels" aria-haspopup="dialog" aria-controls="labels">Prompt labels</button>${tab==='Models'?go('Overview','View plan'):go('Models','Compare models')}</div></div>
     <div class="selectors"><label>What are you doing?${select('task',[['Auto','Auto · '+taskTitle(p.detected)],...taskChoices],s.task)}</label>
-    <label>How involved is it?${select('complexity',['Small','Standard','Complex'],s.complexity,'Task complexity')}</label>
+    <label>How involved is it?${select('complexity',['Complex','Standard','Small'],s.complexity,'Task complexity')}</label>
     <div class="suggestion"><small>Recommended in Codex</small><h2>${sparkle} ${esc(nameOf(name))}</h2></div>
     <div><small>Weekly cost per prompt</small><h2 class="mint">${costFor(name)?'≈ '+percent(costFor(name)):'Learning'}</h2></div></div>
     ${caution?`<p class="warn">${caution}</p>`:''}
@@ -181,7 +202,7 @@ function comparison(){
   const grouped={}
   for(const [,task,c] of [...(history?.recent||[]),...(history?.older||[])]){
     const group=grouped[task]??=Array(11).fill(0)
-    c.forEach((v,i)=>group[i]+=v)
+    for(let i=0;i<group.length;i++)group[i]+=c[i]||0
   }
   const largest=Math.max(1,...Object.values(grouped).map(c=>c[0]))
   const breakdown=Object.entries(grouped).sort((a,b)=>b[1][0]-a[1][0]).map(([task,c])=>
@@ -212,7 +233,7 @@ function comparison(){
   <section class="stack"><h2>All tasks · last 35 days</h2>
   <div class="scrollTable"><table><thead><tr><th>Model and effort</th><th>Prompts</th><th>Measured</th><th>5-hour cost</th><th>Weekly cost</th></tr></thead><tbody>${table}</tbody></table></div>
   <p class="small">Each cost is an estimate per prompt. A dash means too little data. Overlapping prompts are excluded from cost estimates. ${d.logs.partial?'Some history could not be read or saved.':''}</p>
-  ${breakdown?`<details><summary>Task history · all saved dates</summary><div class="scrollTable"><table><thead><tr><th>Task</th><th>Prompts</th><th>Fixes</th><th>Rechecks</th><th>Failed</th><th>Stopped</th><th>Labeled</th><th>Total tokens</th></tr></thead><tbody>${breakdown}</tbody></table></div><p class="small">Each correction also counts as its own prompt. Tokens include cached input. A token count alone cannot predict your limit.</p></details>`:''}
+  ${breakdown?`<details><summary>Task history · all saved dates</summary><div class="scrollTable"><table><thead><tr><th>Task</th><th>Prompts</th><th>Fixes</th><th>Rechecks</th><th>Failed</th><th>Stopped</th><th>Labeled</th><th>Total tokens</th></tr></thead><tbody>${breakdown}</tbody></table></div><p class="small">Each correction also counts as its own prompt. Tokens include cached input. Text length and token counts are only part of the cost.</p></details>`:''}
   ${saved?`<details><summary>Earlier manual ratings (${s.ratings.length})</summary><p>Saved for reference. Recommendations now use observed follow-ups.</p>${saved}</details>`:''}</section>`
 }
 function forecast(){
@@ -249,22 +270,23 @@ function hours(from,to){
 function settings(){
  const row=(k,title,note,values)=>`<div class="row"><div><h3>${title}</h3><p>${note}</p></div>${values?select(k,values,s[k]):`<input type="checkbox" aria-label="${title}" id="${k}" ${s[k]?'checked':''}>`}</div>`
  return `${d?`<section class="stack"><h2>Planning</h2>
- ${row('reserve','Weekly goal','How much you want left immediately before reset.',[0,1,2,3,5,10].map(x=>[x,x+'%']))}
+ ${row('reserve','Weekly goal','How much you want left immediately before reset.',[10,5,3,2,1,0].map(x=>[x,x+'%']))}
  ${row('begin','Free from','Daily start time in your local time zone.',hours(0,s.finish-15))}
  ${row('finish','Finish by','Choose midnight to use the whole evening.',hours(s.begin+15,1440))}
- ${row('warning','Large task warning','Show a caution when either window is at or below this level.',[5,10,15,20,25].map(x=>[x,x+'%']))}
- ${row('threshold','Earned reset threshold','Both windows must be at or below this level.',[0,1,5,10,15,20,25].map(x=>[x,x+'%']))}
+ ${row('warning','Large task warning','Show a caution when either window is at or below this level.',[25,20,15,10,5].map(x=>[x,x+'%']))}
+ ${row('threshold','Earned reset threshold','Both windows must be at or below this level.',[25,20,15,10,5,1,0].map(x=>[x,x+'%']))}
  ${row('planCredits','Plan for expiring resets','Budget for work before and after full resets that need attention this week. Redemption stays separate.')}
- ${row('ratio','Weekly points per full 5-hour window','Leave on automatic to adapt to your recent readings.',[[0,'Auto · '+num(p.observed.ratio)],...Array.from({length:100},(_,i)=>[i+1,''+(i+1)])])}</section>
+ ${row('ratio','Weekly points per full 5-hour window','Leave on automatic to adapt to your recent readings.',[[0,'Auto · '+num(p.observed.ratio)],...Array.from({length:100},(_,i)=>[100-i,String(100-i)])])}</section>
  <section class="stack"><h2>Reminders</h2>${row('alerts','Windows notifications','Low limits, capacity risks, resets, pace reminders and expiring credits while Pace runs.') }
  ${row('tray','Keep running on close','Double-click the Pace tray icon to return. Right-click it to quit.')}
  <div class="row"><div><h3>Phone reminders with your dot</h3><p>Copy a setup request to your dot. It needs a connected computer, access to the local status file and mobile notifications. No reminder is scheduled by this button.</p></div><button data-act="dot">Copy request</button></div></section>`:''}
- <section class="stack"><div class="row"><div><h2>Pace ${esc(version)}</h2><p id="updateStatus">${esc(updateText)}</p></div><div class="flex">${link('github','GitHub')}<button class="${update?'primary':''}" data-act="${update?'install':'check'}" ${updating?'disabled':''}>${update?'Update & restart':'Check for updates'}</button></div></div><p class="small">Checks GitHub at launch and every six hours. Settings, ratings and readings stay under %LOCALAPPDATA%\\Pace. No prompts are saved by Pace.</p></section>`
+ <section class="stack"><div class="row"><div><h2>Pace ${esc(version)}</h2><p id="updateStatus">${esc(updateText)}</p></div><div class="flex">${link('github','GitHub')}<button class="${update?'primary':''}" data-act="${update?'install':'check'}" ${updating?'disabled':''}>${update?'Update & restart':'Check for updates'}</button></div></div><p class="small">Checks GitHub at launch and about every 15 minutes while Pace is running. Settings, ratings and readings stay under %LOCALAPPDATA%\\Pace. No prompts are saved by Pace.</p></section>`
 }
 function guide(){
  const a=p?.observed
  const topics=[
- ['What task should I choose?', 'Build means starting from scratch. Add means a new capability in something that already exists. Change means revising existing behavior or visuals. Debug finds a problem. Fix asks for a correction to the previous reply. Auto uses the latest local request from the past day, which may come from a different chat. You can always override it. Selecting a model here only changes the forecast.'],
+ ['What task should I choose?', 'Use [plan-app] to plan a new app, [build] for the first implementation and [add] for a new feature in an existing app. Use [change] to revise an existing feature. Use [release] when the changes are already in source and you only want to ship them. For an addition you also want to ship, use [add] and say whether to publish. Use [task-question] for a question about the work already underway. Auto uses the latest local request from the past day, which may come from a different chat. You can always override it. Selecting a model here only changes the forecast.'],
+ ['How does request length affect the estimate?', 'Pace uses the length of the latest matching local request when it has at least five measured prompts of similar length for that task and model. Otherwise it falls back to broader history. New task types can borrow cost estimates from related history while Pace collects enough data. The estimate tells you which history it used. A short request can still need substantial context or tool use.'],
  ['How does Pace learn?', 'A leading label takes priority. Without one, Pace uses keywords. A fix or recheck counts against the preceding task in the same local chat, within seven days. Further checks stay with that task. A new feature or a normal change starts fresh. A stopped prompt does not prove a failure. Background reviews and subagent sessions are excluded. Missing or ambiguous history can affect results.'],
  ['Why this recommendation?', 'Pace starts with a rule of thumb, then compares available options with at least five measurable prompts and some usage for this task. It favors fewer fixes, counts reported failures twice and rechecks a quarter as much as fixes and favors lower cost, especially when low. Older measurements count less. Complex tasks require high effort or above for learned suggestions. Pace cannot judge the actual quality of an answer.'],
  ['Is there a fixed five-hour to weekly ratio?',`OpenAI doesn’t publish a guaranteed conversion. Pace groups readings by both reset times, keeps windows with at least 20 five-hour points of movement and divides total weekly change by total five-hour change. It uses up to 20 recent qualifying windows and needs at least two. Rounding, plan changes, shared work and concurrent sessions can move the estimate. ${a?.ratio?'Your observed range is '+num(a.low)+'–'+num(a.high)+' weekly points per full window.':''}`],
@@ -292,7 +314,11 @@ function render(){
   const ctx=d.logs.context
   p.detected=ctx&&at-ctx.at<DAY&&taskChoices.some(([k])=>k===ctx.task)?ctx.task:'Other'
   p.task=s.task==='Auto'?p.detected:s.task
-  p.byTask=taskStats(d.logs.learning,p.task)
+  const requestLength=p.detected!=='Other'&&p.task===p.detected?ctx?.length:0
+  p.byTask=taskStats(d.logs.learning,p.task,requestLength)
+  const relatedTask=({Question:'Plan',TaskQuestion:'Question',PlanApp:'Plan',Release:'Build'})[p.task]
+  p.related=relatedTask?taskStats(d.logs.learning,relatedTask,requestLength):null
+  p.relatedLabel=relatedTask==='Plan'?'planning':relatedTask==='Question'?'general question':'first build'
   p.rec=recommend(s,stats,p)
   model=choose(s,stats,p)
   calendar=p.ready&&!error?schedule(d,s,p,at):null
@@ -377,8 +403,9 @@ function receive(m){
  if(m.type==='notice'){if($('labels')?.open)$('copyStatus').textContent=m.text;else toast(m.text);return}
  if(m.type==='sync'){syncing=true;header();return}
  if(m.type==='update'){
+   if(updating&&m.kind!=='install')return
    updating=false;update=m.tag||''
-   updateText=m.error?'Could not verify the release. Check your connection or open GitHub.':update?'Version '+update+' is available.':'You’re up to date.'
+   updateText=m.kind==='install'?'Could not install the update. Try again or open GitHub.':m.error&&!update?'Could not verify the release. Check your connection or open GitHub.':update?'Version '+update+' is available.':'You’re up to date.'
    if(tab==='Settings'&&!activePicker)render();else header();return
  }
  syncing=false
@@ -413,16 +440,20 @@ function receive(m){
 setInterval(tick,1000)
 setInterval(()=>{if(tab==='Overview'&&d&&!syncing&&!activePicker)render()},60000)
 const labels=[
- ['plan','Map out an idea before building.'],
+ ['question','Ask a general question.'],
+ ['task-question','Ask about the work already underway.'],
+ ['plan-app','Plan a new app before its first build.'],
+ ['plan','Plan work on an existing project.'],
  ['research','Investigate a question or compare options.'],
- ['build','Create something from scratch.'],
+ ['build','Implement the first version, with or without a plan.'],
  ['add','Add a feature to an existing project.'],
  ['change','Revise how something looks or works.'],
  ['debug','Find and solve a bug.'],
  ['review','Inspect or test existing work.'],
  ['fix','Correct a mistake in the last answer.'],
  ['recheck','Scan or test that same work again.'],
- ['failed','Report that the previous attempt failed.']
+ ['failed','Report that the previous attempt failed.'],
+ ['release','Build and publish changes already in source.']
 ]
 $('labelList').innerHTML=labels.map(([tag,hint])=>`<button data-copy="[${tag}]" title="Copy [${tag}]"><b class="mint">[${tag}]</b><span>${hint}</span><small>Copy</small></button>`).join('')
 render();send('ready')

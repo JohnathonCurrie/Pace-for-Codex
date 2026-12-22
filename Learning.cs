@@ -8,15 +8,34 @@ static class Learning
 {
     // A correction or a second inspection is a follow-up, not a quality score.
     static readonly Dictionary<string,string> Labels=new(StringComparer.OrdinalIgnoreCase){
-        ["plan"]="Plan",["planning"]="Plan",["research"]="Research",["build"]="Build",
+        ["question"]="Question",["task-question"]="TaskQuestion",
+        ["plan"]="Plan",["planning"]="Plan",["plan-app"]="PlanApp",
+        ["research"]="Research",["build"]="Build",["release"]="Release",
         ["add"]="Add",["addition"]="Add",["change"]="Change",["revise"]="Change",
         ["debug"]="Debug",["review"]="Review",["fix"]="Fix",["failed"]="Fix",["recheck"]="Recheck",["rescan"]="Recheck"
     };
-    public static (string task,bool tagged) Classify(string text)
+    static string RequestText(string text)
     {
         int start=text.LastIndexOf("# My request:",StringComparison.OrdinalIgnoreCase);
         text=(start<0?text:text[(start+13)..]).TrimStart();
-        if(text.Length==0||text.StartsWith('<')||text.StartsWith("# AGENTS.md")||text.StartsWith("# Files mentioned"))return ("Other",false);
+        return text.StartsWith('<')||text.StartsWith("# AGENTS.md")||text.StartsWith("# Files mentioned")?"":text;
+    }
+
+    public static int RequestLength(string text)
+    {
+        text=RequestText(text);
+        while(text.StartsWith('[')){
+            int end=text.IndexOf(']');
+            if(end is <1 or >19||!Labels.ContainsKey(text[1..end].Trim()))break;
+            text=text[(end+1)..].TrimStart();
+        }
+        return text.TrimEnd().Length;
+    }
+
+    public static (string task,bool tagged) Classify(string text)
+    {
+        text=RequestText(text);
+        if(text.Length==0)return ("Other",false);
         text=text[..Math.Min(text.Length,2000)].ToLowerInvariant();
         int end=text.IndexOf(']');
         if(text[0]=='['&&end is >1 and <20&&Labels.TryGetValue(text[1..end].Trim(),out var label))return(label,true);
@@ -30,10 +49,16 @@ static class Learning
         if(Has(@"re-?(check|scan|verify|test)|(?:check|scan|verify|review|look over|test) (?:it |that |this )?again|another pass"))return ("Recheck",false);
         if(Has(@"still (?:broken|wrong|missing|fails|doesn['’]?t|not working)|you (?:missed|forgot|broke)|didn['’]?t (?:fix|work)|that['’]?s (?:wrong|not what)|try again|isn['’]?t fixed"))return ("Fix",false);
         if(Has(@"debug|fix|error|bug|broken|crash(?:es|ing)?|exception|fails?|doesn['’]?t work|not working"))return ("Debug",false);
+        if(Has(@"(?:plan(?:ning)?|brainstorm|design) (?:a |an |the |my )?(?:brand.new |new )(?:app|application|project)|new (?:app|application|project) (?:idea|plan)"))
+            return ("PlanApp",false);
         if(Has(@"plan(?:ning)?|brainstorm|discuss|design ideas|how should|before (?:we|you) (?:code|build)|don['’]?t build"))return ("Plan",false);
         if(Has(@"add|addition|new feature|include|implement a|introduce"))return ("Add",false);
+        if(Has(@"(?:build and publish|publish|ship|release|package) (?:the |my |this |an? )?(?:pending |existing )?(?:update|release|changes|build)"))
+            return ("Release",false);
         if(Has(@"change|adjust|revise|tweak|modify|rework|improve|replace|move|update|redesign"))return ("Change",false);
         if(Has(@"audit|review|check|test|verify|inspect|scan"))return ("Review",false);
+        if(Has(@"(?:question about|explain) (?:the |my |this |our )?(?:current |existing |previous )?(?:task|build|change|implementation)"))
+            return ("TaskQuestion",false);
         if(Has(@"research|search|look up|investigate|explain|compare|find out|how does|what is"))return ("Research",false);
         if(Has(@"build|create|implement|make (?:a|an)|develop|write a"))return ("Build",false);
         if(full.Length>text.Length)return Classify("More "+full[text.Length..]);
@@ -45,7 +70,7 @@ static class Learning
     internal sealed record Bucket(long Day,string Name,string Task,long[] Totals);
     public const int MaxBuckets=4096, MaxBytes=512*1024;
     static List<Bucket> Fold(IEnumerable<Bucket> rows)=>rows.GroupBy(x=>(x.Day,x.Name,x.Task))
-        .Select(g=>new Bucket(g.Key.Day,g.Key.Name,g.Key.Task,Enumerable.Range(0,11).Select(i=>g.Sum(x=>x.Totals.ElementAtOrDefault(i))).ToArray())).ToList();
+        .Select(g=>new Bucket(g.Key.Day,g.Key.Name,g.Key.Task,Enumerable.Range(0,17).Select(i=>g.Sum(x=>x.Totals.ElementAtOrDefault(i))).ToArray())).ToList();
     public static object Update(string account,List<object[]> turns,long now,HashSet<string> current,bool partial)
     {
         string folder=Directory.CreateDirectory(Path.Combine(Store.Root,"Learning",Store.Key(account))).FullName;
@@ -61,8 +86,15 @@ static class Learning
         var recent=turns.Where(t=>(long)t[0]/86400>=cutoff).Select(t=>{
             long cost=(long)t[4];
             bool done=(string)t[9]=="done",measured=done&&cost>=0;
-            return new Bucket((long)t[0]/86400,t[2]+"|"+t[3],(string)t[6],
-                [done?1:0,(int)t[7],(int)t[8],done?0:1,measured?1:0,measured?cost:0,(long)t[5],(long)t[10],(long)t[11],(bool)t[12]?1:0,(int)t[13]]);
+            long[] totals=[done?1:0,(int)t[7],(int)t[8],done?0:1,measured?1:0,measured?cost:0,
+                (long)t[5],(long)t[10],(long)t[11],(bool)t[12]?1:0,(int)t[13],0,0,0,0,0,0];
+            if(measured&&t.Length>14&&(int)t[14]>0){
+                int length=(int)t[14];
+                int index=length<=300?11:length<=1500?13:15;
+                totals[index]=1;
+                totals[index+1]=cost;
+            }
+            return new Bucket((long)t[0]/86400,t[2]+"|"+t[3],(string)t[6],totals);
         });
         var fresh=Fold(recent);
         var keys=fresh.ToDictionary(x=>(x.Day,x.Name,x.Task));

@@ -79,10 +79,23 @@ function models(turns){
       cost:a.length>=5&&mean(a)>0?mean(a):null,large:a.length>=5?quantile(a,.9):null}]
   }))
 }
+const effortOrder=['ultra','max','xhigh','high','medium','low','minimal','none']
+const modelNameOrder=new Intl.Collator('en',{numeric:true,sensitivity:'base'})
+function orderedModels(names){
+  const models=names.map(name=>{
+    const [slug,effort]=name.split('|')
+    const version=slug.match(/^gpt-(\d+(?:\.\d+)*)-/)?.[1]||''
+    const rank=effortOrder.indexOf(effort)
+    return {name,slug,version,rank:rank<0?effortOrder.length:rank}
+  })
+  return models.sort((a,b)=>modelNameOrder.compare(b.version,a.version)||
+    modelNameOrder.compare(a.slug,b.slug)||a.rank-b.rank||modelNameOrder.compare(a.name,b.name))
+    .map(model=>model.name)
+}
 const sol='gpt-6.2-sol|medium', astra='gpt-6.3-astra|medium'
 // The last 35 days drive the forecast. Older experience adds at most five
 // equivalent observations, so a change in how someone works can win quickly.
-function taskStats(learning,task){
+function taskStats(learning,task,length=0){
   const rows={}
   for(const source of ['recent','older']){
     for(const [name,kind,counts] of learning?.[source]||[]){
@@ -96,6 +109,15 @@ function taskStats(learning,task){
     data.n=a[0]+b[0];data.fixes=a[1]+b[1];data.checks=a[2]+b[2];data.stops=a[3]+b[3]
     data.failed=(a[10]||0)+(b[10]||0);data.measured=a[4]+b[4]
     data.cost=data.measured>=5&&(a[5]+b[5])>0?(a[5]+w*b[5])/(a[4]+w*b[4]):null
+    if(length>0){
+      const i=length<=300?11:length<=1500?13:15
+      const count=(a[i]||0)+(b[i]||0)
+      const cost=(a[i+1]||0)+w*(b[i+1]||0)
+      if(count>=5&&cost>0){
+        data.cost=cost/((a[i]||0)+w*(b[i]||0))
+        data.sizeMatched=true
+      }
+    }
     data.rework=(a[1]+w*b[1]+(a[10]||0)+w*(b[10]||0)+.25*(a[2]+w*b[2]))/Math.max(1,a[0]+w*b[0])
     data.cached=a[7]+b[7]>0?100*(a[8]+b[8])/(a[7]+b[7]):null
   }
@@ -128,7 +150,7 @@ function choose(s,stats,p){
   if(s.mode!=='auto'&&(!p.catalog?.length||p.catalog.includes(s.mode)))return s.mode
   return recommend(s,stats,p).name
 }
-if(typeof module!=='undefined')module.exports={plan,estimate,models,choose,recommend,taskStats,sol,astra,WEEK,DAY,FIVE}
+if(typeof module!=='undefined')module.exports={plan,estimate,models,choose,recommend,taskStats,orderedModels,sol,astra,WEEK,DAY,FIVE}
 
 // Split the remaining week into local calendar days, including the partial reset day.
 // Keep today's share anchored to the first reading so it falls as work is completed.

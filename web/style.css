@@ -126,6 +126,9 @@ header{position:sticky;top:0;z-index:4}
 .coach,.refill{padding:16px 22px}
 .coach>*+*,.refill.stack>*+*{margin-top:10px}
 .coach>.between>.flex{flex-wrap:wrap}
+.coach-actions{gap:18px}
+.coach-actions [data-act=labels]{color:var(--muted)}
+.coach-actions [data-act=labels]:hover,.coach-actions [data-act=labels]:focus-visible{color:var(--bright)}
 .selectors,.stages{display:grid;grid-template-columns:minmax(220px,1.25fr) minmax(125px,.8fr) 1.25fr 1fr;gap:18px;align-items:end}
 .selectors>div{align-self:center}
 .selectors h2{margin-top:5px;display:flex;align-items:center;gap:6px}
@@ -141,9 +144,9 @@ header{position:sticky;top:0;z-index:4}
 dialog{width:min(545px,94vw);max-height:90vh;color:var(--bright);background:var(--card);border-radius:18px;border:1px solid #374657;padding:23px;scrollbar-width:none}
 dialog::backdrop{background:#02060ab8;backdrop-filter:blur(4px)}
 #labelList{display:grid;gap:6px}
-#labelList button{display:grid;grid-template-columns:82px 1fr auto;text-align:left;gap:12px}
+#labelList button{display:grid;grid-template-columns:108px 1fr auto;text-align:left;gap:12px}
 #labelList span{font-weight:400}
 #labelList button:hover{border-color:var(--mint)}
 #labelList button:focus-visible{outline:2px solid var(--mint)}
 @media(max-width:950px){.selectors{grid-template-columns:1.3fr 1fr;gap:12px}.coach,.refill{padding:15px}.stages{grid-template-columns:repeat(auto-fit,minmax(185px,1fr))}}
-@media(max-width:640px){.selectors{grid-template-columns:1fr}.coach>.between,.stages{align-items:start}#labelList button{grid-template-columns:70px 1fr}#labelList small{display:none}}
+@media(max-width:640px){.selectors{grid-template-columns:1fr}.coach>.between,.stages{align-items:start}#labelList button{grid-template-columns:98px 1fr}#labelList small{display:none}}

@@ -26,7 +26,10 @@ sealed class Dashboard:Form
     readonly MonitorService monitor=new();
     readonly NotifyIcon tray=new(){Visible=true, Text="Pace • Codex usage"};
     readonly System.Windows.Forms.Timer poll=new(){Interval=120000};
-    readonly System.Windows.Forms.Timer check=new(){Interval=6*3600000};
+    readonly System.Windows.Forms.Timer check=new(){Interval=(int)UpdateInterval.TotalMilliseconds};
+    static readonly TimeSpan UpdateInterval=TimeSpan.FromMinutes(15);
+    DateTimeOffset lastUpdateCheck=DateTimeOffset.MinValue;
+    bool checkingUpdate,lastUpdateCheckFailed;
     bool busy,updating,closeToTray;
     Updates.Release? available;
     readonly bool preview;
@@ -78,6 +81,7 @@ sealed class Dashboard:Form
         };
         poll.Tick+=async (_,_)=>await RefreshUsage();
         check.Tick+=async (_,_)=>await Check();
+        Activated+=async (_,_)=>{if(check.Enabled)await Check();};
         core.Navigate(Origin);
     }
     void Send(object msg){if(!IsDisposed && view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(msg));}
@@ -93,9 +97,30 @@ sealed class Dashboard:Form
             Send(new{type="offline",text=id!=null?"Reset result unknown. Refresh and check Usage before retrying.":"Couldn’t read Codex. Check your ChatGPT sign-in, connection and Codex version."});
         }finally{busy=false;}
     }
-    async Task Check(){
-        try{available=await Updates.Latest(); Send(new{type="update",tag=available?.Tag});}
-        catch{Send(new{type="update",error=true});}
+    async Task Check(bool manual=false)
+    {
+        if(checkingUpdate||updating)return;
+        var now=DateTimeOffset.UtcNow;
+        var minimumGap=manual?TimeSpan.FromSeconds(15):UpdateInterval;
+        if(now-lastUpdateCheck<minimumGap){
+            if(manual)Send(new{type="update",tag=available?.Tag,error=lastUpdateCheckFailed});
+            return;
+        }
+
+        lastUpdateCheck=now;
+        checkingUpdate=true;
+        check.Stop();
+        try{
+            available=await Updates.Latest();
+            lastUpdateCheckFailed=false;
+            Send(new{type="update",tag=available?.Tag});
+        }catch{
+            lastUpdateCheckFailed=true;
+            Send(new{type="update",error=true,tag=available?.Tag});
+        }finally{
+            checkingUpdate=false;
+            if(!IsDisposed)check.Start();
+        }
     }
     async Task Message(JsonNode msg)
     {
@@ -120,12 +145,12 @@ sealed class Dashboard:Form
             case "notify":if(!preview)tray.ShowBalloonTip(7000,"Pace",value,ToolTipIcon.Info);break;
             case "copy":Clipboard.SetText(value);Send(new{type="notice",text="Copied to clipboard"});break;
             case "summary":if(!preview)Store.Save("status.txt",value);break;
-            case "check":await Check();break;
+            case "check":await Check(manual:true);break;
             case "install":
                 if(available==null||updating||preview)return;
                 updating=true;
                 try{await Updates.Install(available);closeToTray=false;Close();}
-                catch{updating=false;Send(new{type="update",error=true,tag=available.Tag});}
+                catch{updating=false;Send(new{type="update",kind="install",error=true,tag=available.Tag});}
                 break;
             case "link":
                 var url=value switch {

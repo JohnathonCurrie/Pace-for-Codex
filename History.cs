@@ -13,6 +13,7 @@ sealed class History
         public readonly List<object[]> Turns=[];
         public string Model="", Effort="", Task="Other";
         public bool Tagged,Failed,Helper,Work;
+        public int RequestLength;
         public object[]? Origin;
         public long Input,Cached,LastInput,LastCached;
         public long Start, Tokens, LastTokens, LastAt;
@@ -50,8 +51,8 @@ sealed class History
                     long start=log.Start>0?log.Start:(long)(last?[0]??0L);
                     if(start>latest){
                         latest=start;
-                        context=log.Start>0?new {task=log.Task,tagged=log.Tagged,name=log.Model+"|"+log.Effort,at=start,work=log.Work}
-                            :new {task=(string)last![6],tagged=(bool)last[12],name=last[2]+"|"+last[3],at=start,work=log.Work};
+                        context=log.Start>0?new {task=log.Task,tagged=log.Tagged,name=log.Model+"|"+log.Effort,at=start,work=log.Work,length=log.RequestLength}
+                            :new {task=(string)last![6],tagged=(bool)last[12],name=last[2]+"|"+last[3],at=start,work=log.Work,length=(int)last[14]};
                     }
                 }catch(Exception e) when(e is IOException or UnauthorizedAccessException){partial=true;}
             }
@@ -99,7 +100,9 @@ sealed class History
         }
     }
     static void Identify(Log log,string text){
-        if(log.Tagged||log.Start==0)return;
+        if(log.Start==0)return;
+        log.RequestLength=Math.Max(log.RequestLength,Learning.RequestLength(text));
+        if(log.Tagged)return;
         var (task,tagged)=Learning.Classify(text);
         if(task!="Other"&&(log.Task=="Other"||tagged)){log.Task=task;log.Tagged=tagged;
             log.Failed=task=="Fix"&&System.Text.RegularExpressions.Regex.IsMatch(text,@"(?i)(^|# My request:\s*)\s*\[failed\]|\b(that|the build|the test|the fix|the result) failed\b");}
@@ -146,7 +149,7 @@ sealed class History
             case "user_message":Identify(log,p["message"]?.ToString()??"");return;
             case "task_started":
                 log.Start=at;log.Model=log.Effort="";log.Tokens=log.Input=log.Cached=0;
-                log.Task="Other";log.Tagged=log.Failed=false;
+                log.Task="Other";log.Tagged=log.Failed=false;log.RequestLength=0;
                 log.First=log.LastAt>=at-120 && log.LastAt<=at ? log.Last:null;
                 return;
             case "token_count":
@@ -176,7 +179,7 @@ sealed class History
                     if(x!=null&&y!=null&&y[0]>=log.Start&&Math.Abs(x[1]-y[1])<120&&Math.Abs(x[2]-y[2])<120&&y[3]>=x[3]&&y[4]>=x[4])
                         delta=y[3]-x[3];
                     object[] prompt=[log.Start,at,log.Model,log.Effort,stopped?-1L:delta,log.Tokens,log.Task,0,0,
-                        stopped?"stopped":"done",log.Input,log.Cached,log.Tagged,0];
+                        stopped?"stopped":"done",log.Input,log.Cached,log.Tagged,0,log.RequestLength];
                     if(log.Task is "Fix" or "Recheck"){
                         if(log.Origin is { } origin && log.Start-(long)origin[1]<=7*86400){
                             int index=log.Task=="Fix"?7:8;

@@ -7,6 +7,6 @@
     <DefineConstants>PACE_TEST</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Codex.cs;../History.cs" />
+    <Compile Include="../Codex.cs;../History.cs;../Learning.cs" />
   </ItemGroup>
 </Project>

@@ -3,7 +3,7 @@ let activePicker
 const choices=new Map()
 const fieldNames={
   task:'Task',mode:'Forecast model',leftModel:'First model',rightModel:'Second model',
-  trial:'Model used',reserve:'Weekly goal',begin:'Free from',finish:'Finish by',
+  reserve:'Weekly goal',begin:'Free from',finish:'Finish by',
   threshold:'Earned reset threshold',warning:'Large task warning',ratio:'Weekly points per window'
 }
 const sparkle='<svg class="spark" role="img" aria-label="Recommended" width="15" height="15" viewBox="0 0 20 20"><title>Recommended</title><path d="M10 2Q11 9 18 10Q11 11 10 18Q9 11 2 10Q9 9 10 2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
@@ -12,8 +12,8 @@ function optionText(item){
   return `<span class="choiceText">${esc(item.label)}</span>${item.recommended?sparkle:''}`
 }
 function select(id,values,current,title=fieldNames[id]){
-  const modelField=['mode','leftModel','rightModel','trial'].includes(id)
-  const suggested=modelField?choose({...s,mode:'auto'},stats,p):null
+  const modelField=['mode','leftModel','rightModel'].includes(id)
+  const suggested=modelField?p.rec.name:null
   const items=values.map(value=>{
     const [key,label]=Array.isArray(value)?value:[value,value]
     return {key:String(key),label:String(label),recommended:key===suggested||id==='ratio'&&key===0}
@@ -24,9 +24,6 @@ function select(id,values,current,title=fieldNames[id]){
   choices.set(id,{items,title})
   const item=items.find(entry=>entry.key===String(current))||items[0]
   return `<button class="pick" type="button" id="${id}" data-picker="${id}" value="${esc(item.key)}" aria-label="${esc(title)}" aria-haspopup="listbox" aria-expanded="false" aria-describedby="${id}-text"><span id="${id}-text" class="choiceBody">${optionText(item)}</span></button>`
-}
-function picker(id,labels,title){
-  return select(id,labels.map((label,i)=>[i,label]),0,title)
 }
 function restoreField(id,value){
   const field=document.getElementById(id)

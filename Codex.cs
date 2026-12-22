@@ -176,10 +176,37 @@ sealed class MonitorService
             var point=new JsonArray(now,(long?)five?["resetsAt"]??0,(long)week["resetsAt"]!, (int?)five?["usedPercent"]??-1,(int)week["usedPercent"]!);
             if(points.Count==0 || (long)points[^1]![0]!<now-1800 || !Enumerable.Range(1,4).All(i=>JsonNode.DeepEquals(point[i],points[^1]![i])))points.Add(point);
         }
-        while(points.Count>0 && (long)points[0]![0]!<now-35*86400)points.RemoveAt(0);
+        while(points.Count>8192||points.Count>0&&(long)points[0]![0]!<now-35*86400)points.RemoveAt(0);
         Store.Save(file,cache.ToJsonString());
-        var logs=await Task.Run(()=>history.Load(account));
-        var payload=new {key,now,five,week,plan=Bucket()["planType"],allowed=data["ordinaryUsageAllowed"],outcome,
+        var catalog=(cache["catalog"] as JsonArray)?.Select(x=>x!.ToString()).ToHashSet()??[];
+        if(now-((long?)cache["catalogChecked"]??0)>=86400){
+            cache["catalogChecked"]=now;
+            try{
+                var options=new HashSet<string>();
+                string? cursor=null;
+                var cursors=new HashSet<string>();
+                do{
+                    var page=await server.Call("model/list",new {cursor,limit=100,includeHidden=false});
+                    foreach(var item in page["data"]!.AsArray()){
+                        string? slug=item?["model"]?.ToString();
+                        if(string.IsNullOrEmpty(slug)||slug.Contains('|')||(bool?)item?["hidden"]==true)continue;
+                        foreach(var choice in item!["supportedReasoningEfforts"]?.AsArray()??new JsonArray()){
+                            var effort=choice?["reasoningEffort"]?.ToString();
+                            if(!string.IsNullOrEmpty(effort))options.Add(slug+"|"+effort);
+                        }
+                    }
+                    cursor=page["nextCursor"]?.ToString();
+                }while(!string.IsNullOrEmpty(cursor)&&cursors.Add(cursor)&&cursors.Count<20&&options.Count<1000);
+                if(options.Count>0&&string.IsNullOrEmpty(cursor)){
+                    catalog=options;
+                    cache["catalog"]=System.Text.Json.JsonSerializer.SerializeToNode(options);
+                    cache["catalogAt"]=now;
+                }
+            }catch{ /* Keep the last complete list when the server is unavailable. */ }
+            Store.Save(file,cache.ToJsonString());
+        }
+        var logs=await Task.Run(()=>history.Load(account,catalog));
+        var payload=new {key,now,catalog,catalogAt=cache["catalogAt"],five,week,plan=Bucket()["planType"],allowed=data["ordinaryUsageAllowed"],outcome,
             count=Count(), checkedAt=cache["checked"], detailOk=cache["detailOk"],auto,armed=cache["armed"],armedAt=cache["threshold"],
             items=Count()>0 && cache["detailOk"]?.GetValue<bool>()==true ? items.Where(Valid).OrderBy(x=>(long?)x!["expiresAt"]??long.MaxValue).Take(Count()!.Value).ToArray():[],
             points,logs};

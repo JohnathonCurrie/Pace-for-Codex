@@ -12,6 +12,10 @@ if(args.Contains("app-server")){
         string account=mode=="other"?"other":"test";
         object result=new {};
         switch(msg["method"]!.ToString()){
+            case "model/list":
+                File.AppendAllText("model-reads","m");
+                result=new {data=new[]{new {model="gpt-test",hidden=false,supportedReasoningEfforts=new[]{new {reasoningEffort="medium"}}}}};
+                break;
             case "account/rateLimits/read":
                 bool detail=!(bool)arg["excludeResetCreditDetails"]!;
                 if(detail)File.AppendAllText("details","d");
@@ -50,6 +54,7 @@ async Task<JsonNode> Fetch(string mode,string? id=null){
 }
 await Fetch("high");
 var data=await Fetch("high","fake");
+Check(data["catalog"]![0]!.ToString()=="gpt-test|medium"&&File.ReadAllText(file("model-reads"))=="m","daily account model catalog");
 Check(File.ReadAllText(file("details"))=="d","one detailed read across repeated polls");
 Check(data["outcome"]!.ToString()=="ineligible","one window too high");
 Check((await Fetch("stale","fake"))["outcome"]!.ToString()=="ineligible","timer expired");
@@ -73,5 +78,54 @@ await Fetch("high");
 service.Arm(key,"fake",10);
 data=await Fetch("normal");
 Check((bool)data["auto"]! && data["outcome"]!.ToString()=="reset" && data["armed"]==null,"armed reset fires only once at threshold");
+Check(Learning.Classify(" # My request:\n[Planning] Debug this flow")==("Plan",true),"label overrides keywords");
+Check(Learning.Classify("[addition] Fix a bug")==("Add",true),"addition label");
+Check(Learning.Classify("Please scan it again")==("Recheck",false),"inferred repeated scan");
+Check(Learning.Classify("Better show my next step with plan, build, debug and review options")==("Change",false),"opening intent beats a quoted task");
+var session=Directory.CreateDirectory(file("sessions")).FullName;
+var log=Path.Combine(session,"local.jsonl");
+long clock=Store.Now-600;
+void Write(string type,object payload){
+    File.AppendAllText(log,JsonSerializer.Serialize(new {timestamp=DateTimeOffset.FromUnixTimeSeconds(clock++),type,payload})+"\n");
+}
+Write("session_meta",new {creator_account_id="test"});
+int steps=0;
+void Prompt(string message,bool abort=false){
+    Write("event_msg",new {type="task_started"});
+    Write("turn_context",new {model="gpt-test",effort="medium"});
+    Write("response_item",new {role="user",type="message",content=new object[]{new {type="input_text",text=message},new {type="input_image",image_url=steps==0?new string('x',300000):""}}});
+    for(int j=0;j<2;j++){
+        steps++;
+        Write("event_msg",new {type="token_count",info=new {total_token_usage=new {total_tokens=100*steps,input_tokens=80*steps,cached_input_tokens=50*steps}},
+            rate_limits=new {limit_id="codex",primary=new {window_minutes=300,resets_at=1234567890,used_percent=steps},
+                secondary=new {window_minutes=10080,resets_at=1234567899,used_percent=1}}});
+    }
+    Write("event_msg",new {type=abort?"turn_aborted":"task_complete"});
+}
+Prompt("[build] PRIVATE_SENTINEL");
+Prompt("[failed] please try again");
+Prompt("please scan it again");
+Prompt("[change] change the color");
+Prompt("[debug] stopped",true);
+var helper=Path.Combine(session,"assistant.jsonl");
+File.WriteAllText(helper,File.ReadAllText(log).Replace("\"creator_account_id\":\"test\"","\"creator_account_id\":\"test\",\"source\":{\"subagent\":{}}"));
+var history=new History();
+JsonNode Inspect()=>JsonSerializer.SerializeToNode(history.Load("test",["gpt-test|medium"]))!;
+var scan=Inspect();
+Check(scan["turns"]!.AsArray().Count==5&&scan["turns"]![0]![6]!.ToString()=="Build","task metadata, interruption and background exclusion");
+Check((int)scan["turns"]![0]![7]! == 1&&(int)scan["turns"]![0]![8]! == 1&&(int)scan["turns"]![0]![13]! == 1,"fix, failure and recheck linked to original answer");
+Check((long)scan["turns"]![0]![11]! == 100&&scan["turns"]![4]![9]!.ToString()=="stopped","cached inputs and interruption separated");
+Check(JsonNode.DeepEquals(scan["learning"],Inspect()["learning"]),"rescans never double-count learning");
+Check(!scan.ToJsonString().Contains("PRIVATE_SENTINEL")&&!Inspect().ToJsonString().Contains("PRIVATE_SENTINEL"),"prompt text does not reach the dashboard");
+var archive=file(Path.Combine("Learning",key,"summary.json.gz"));
+using(var zip=new System.IO.Compression.GZipStream(File.OpenRead(archive),System.IO.Compression.CompressionMode.Decompress))
+using(var reader=new StreamReader(zip))Check(!reader.ReadToEnd().Contains("PRIVATE_SENTINEL"),"no prompt text in compressed history");
+var aged=JsonSerializer.SerializeToNode(Learning.Update("test",[],Store.Now+40*86400,[],false))!;
+Check(aged["recent"]!.AsArray().Count==0&&aged["older"]!.AsArray().Count==5,"old days compact to annual totals");
+Check(JsonNode.DeepEquals(aged,JsonSerializer.SerializeToNode(Learning.Update("test",[],Store.Now+41*86400,[],false))),"annual compaction is idempotent");
+var heavy=Enumerable.Range(0,Learning.MaxBuckets+100).Select(i=>new object[]{Store.Now-1,Store.Now,"test-"+i,"high",1L,25L,"Plan",0,0,"done",10L,5L,false,0}).ToList();
+var limited=JsonSerializer.SerializeToNode(Learning.Update("stress",heavy,Store.Now,["test-4195|high"],false))!;
+Check(limited["recent"]!.AsArray().Count<=Learning.MaxBuckets&&(long)limited["bytes"]!<=Learning.MaxBytes&&limited.ToJsonString().Contains("test-4195|high"),"bounded archive favors available models");
+Check(JsonSerializer.SerializeToNode(history.Load("other",[]))!["turns"]!.AsArray().Count==0,"local history isolated by account");
 Console.WriteLine("Synthetic server checks complete.");
 namespace Pace {static class Updates {public const string Version="0.0.0";}}

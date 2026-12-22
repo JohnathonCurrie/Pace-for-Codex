@@ -8,31 +8,40 @@ Pace is a local Windows desktop app for managing the five-hour and weekly limits
 
 1. Sign in to a recent Codex desktop app or native CLI with ChatGPT. Pace uses the local Codex app server. It needs an account ID and server-reported windows. API-key billing is outside its scope.
 2. Save the executable as `Pace.exe` in a writable folder and run it. Windows may warn that the executable is unsigned. Microsoft Edge WebView2 Runtime is required. The .NET runtime is bundled.
-3. Open Settings to choose your weekly reserve, planned work windows per day, low-balance warning, reset threshold and tray behavior. If Codex isn't detected, set `PACE_CODEX_EXE` to the absolute path of the trusted native Codex executable.
-4. Choose a task on Overview. In Models, pin an effort or try Adaptive. The recommendation only changes the forecast. Select the model yourself in Codex.
+3. Open Settings to choose your weekly reserve, daily working hours, low-balance warning, reset threshold and tray behavior. If Codex isn't detected, set `PACE_CODEX_EXE` to the absolute path of the trusted native Codex executable.
+4. On Overview, choose a task and complexity or let Auto infer the task from your latest local request. You can pin a forecast model. Select the recommended model and effort yourself in Codex.
 
 Pace refreshes the allowance roughly every two minutes while running. Times are local. Windows without a reported duration or reset time cannot support a countdown. After a reset, wait for a fresh reading. The app does not promise a task will finish within budget. Eligible work can use purchased credits once included usage runs out.
 
 ## Forecasts
 
-The weekly goal defaults to 1% remaining. Today counts work since the first reading of the local day and shows the weekly balance to aim for by the end of the evening. This week spreads work across available hours through reset, with an extra checkpoint for an expiring credit. Set daily start and finish times under Settings. The default is 5 PM to midnight. Hours replace the old active-window count. Future five-hour windows assume you resume as soon as possible.
+The weekly goal defaults to 1% remaining. Today counts work since the first reading of the local day and shows the weekly balance to aim for by the end of the evening. This week spreads work across available hours through reset, including separate budgets before and after planned refills. Set daily start and finish times under Settings. The default is 5 PM to midnight. Hours replace the old active-window count. Future five-hour windows assume you resume as soon as possible.
 
 Pace estimates weekly points per full five-hour window from up to 20 recent groups of readings sharing both reset timestamps, allowing two minutes of drift. It requires at least two groups with 20 or more five-hour points of movement and positive weekly movement. It divides total weekly movement by total five-hour movement and multiplies by 100. No fixed ratio is assumed. The capacity warning assumes back-to-back windows and full consumption even in a partial final window. It is optimistic.
 
-The model table groups completed local turns by model and reasoning effort. Tokens include cached input. A rough prompt estimate requires five measurable non-overlapping turns with a positive average. Rounded readings, concurrent activity, missing early samples, tool use, speed and task selection can distort the results. Rate comparable trials for the same task. Adaptive uses ratings once at least two candidates each have two scores. It subtracts half a point per follow-up fix and a cost penalty detailed in Guide. This is a personal preference heuristic.
+## Choosing a model
+
+Pace refreshes the account’s model and reasoning effort list daily. A failed lookup keeps the last complete list. Models left off a successful update can remain in history without being recommended. In the absence of a catalog, the app falls back to starting choices and observed combinations.
+
+The starting suggestion is a rule of thumb based on task and complexity. Once two eligible options each have at least five measurable prompts and positive average usage for the task, Auto weighs weekly cost against requests for corrections and repeated checks. A reported failure counts twice as much as an ordinary fix, a recheck counts a quarter as much. This is a proxy for rework. A follow-up can be useful even if the original answer was good. Older data contributes at most five equivalent observations per combination. Earlier manual ratings remain available for reference.
+
+Use **Guide → View & copy labels** to prefix a prompt with [plan], [research], [build], [add], [change], [debug], [review], [fix], [recheck] or [failed]. A leading label wins over keywords. Fixes, failures and rechecks are linked to the preceding task in the same chat for up to seven days. Background assistant sessions do not count as user prompts. The latest local request may come from another chat. Work requests contribute when matching local history is available.
+
+A prompt estimate uses the selected task when possible and otherwise uses the same model and effort across all tasks. Interrupted and overlapping prompts do not supply cost samples. Cached input is a historical share of input tokens. Rounding, context, speed and unrelated activity can change actual cost.
 
 ## Earned resets and reminders
 
 Ordinary polls request no reset-credit details. The server may include the available count. Pace requests details at most once per account per rolling 24 hours, including across restarts. New offers can therefore appear with a delay. Check the official Usage screen for missing or unfamiliar offers.
 
-By default, Pace plans for an earlier expiry with up to three hours of headroom and requires confirmation before spending anything. Both windows must be at or below the selected threshold, initially 10% remaining. **Enable auto-use** authorizes one specific expiring Codex reset. The threshold is locked at authorization. Disarm and re-enable to change it. An uncertain automatic attempt disarms the credit. Check Usage before retrying. A successful reset triggers a new server read. No future or unconfirmed allowance is added to the current balance.
+Pace plans confirmed full resets in expiry order. It budgets the current balance to the chosen threshold, then another allowance to the next checkpoint or weekly goal. It also looks one week ahead when a credit expires shortly after the regular reset. The schedule reserves a short margin for redemption and assumes a full refill with the original weekly deadline. It warns about capacity shortfalls. Unknown offers need manual review. Both windows must be at or below the selected threshold, initially 10% remaining. **Enable auto-use** authorizes one specific expiring Codex reset. The threshold is locked at authorization. Disarm and re-enable to change it. An uncertain automatic attempt disarms the credit. Check Usage before retrying. A successful reset triggers a new server read. No future or unconfirmed allowance is added to the current balance.
 
 Windows reminders require Pace to be running. **Keep running on close** leaves it in the tray. To try mobile reminders, copy the request from Settings into your dot on a connected computer. Review the schedule and phone notification permissions there. This is a user-configured handoff. The desktop app cannot guarantee mobile delivery.
 
 ## Data and trust
 
 - Pace uses the signed-in Codex app server for reads and approved redemptions. It does not collect an API key or read the sign-in file.
-- It scans matching local session logs for usage metadata from the last 35 days. It keeps no copies of prompts, code or tool results. Logging formats can change.
+- It scans matching local sessions for the last 35 UTC calendar days. Request text is classified in memory. Pace keeps no copies of prompts, code or tool results. Logging formats can change.
+- Compressed learning under `%LOCALAPPDATA%\Pace\Learning` groups measurements by day, model, effort and task. Older days merge into yearly counts. Per account, the file is limited to 4,096 groups and 512 KiB. It prioritizes recent groups and models still listed by Codex. Original Codex files are never edited.
 - Local snapshots, reset details, pending redemption keys and WebView2 settings live under `%LOCALAPPDATA%\Pace`. Treat this folder as private. The optional dot workflow reads a plain-text summary from `status.txt` in this folder.
 - GitHub receives release checks at launch and every six hours. **Update & restart** downloads a newer stable `Pace.exe` from this repository, verifies the GitHub asset SHA-256 digest and replaces the program while leaving the data folder intact. This relies on trust in the repository and GitHub. The digest is not an independent publisher signature. The previous executable remains beside the updated one with the suffix `.previous`.
 

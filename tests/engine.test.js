@@ -35,7 +35,7 @@ test('missing five-hour limit still allows weekly planning',()=>{
 test('earned credit does not inflate remaining allowance',()=>{
  const added={count:1,detailOk:true,items:[{resetType:'codexRateLimits',expiresAt:t+2*DAY}]}
  let p=plan(read(36,60,WEEK,added),settings,t)
- assert.ok(p.daily>5&&p.bonus.possible);assert.equal(p.need,35);assert.equal(p.redeem,false)
+ assert.equal(p.credits.length,1);assert.equal(p.need,35);assert.equal(p.redeem,false)
  assert.equal(plan(read(10,10,WEEK,added),settings,t).redeem,true)
  assert.equal(plan(read(10,11,WEEK,added),settings,t).redeem,false)
  assert.equal(plan(read(90,10,WEEK,{...added,items:[{resetType:'unknown'}]}),settings,t).credit,undefined)
@@ -47,12 +47,20 @@ test('separates effort and ignores overlapping sessions for cost',()=>{
  assert.equal(a[sol].measured,5);assert.equal(a[sol].cost,2)
  assert.equal(a['gpt-6.2-sol|high'].cost,null)
 })
-test('personal ratings, pins and low-budget choices',()=>{
+test('recommendations respect complexity, effort, available models, pins and observed corrections',()=>{
+ const {taskStats,recommend}=require('../web/engine')
  assert.equal(choose(settings,{},{}),astra)
  assert.equal(choose(settings,{},{low:true}),sol)
- const ratings=[sol,astra,sol,astra].map(name=>({task:'Build',name,rating:name===sol?5:3,fixes:0}))
- assert.equal(choose({...settings,ratings},{},{}),sol)
- assert.equal(choose({...settings,ratings,mode:astra},{},{}),astra)
+ assert.equal(choose({...settings,complexity:'Complex'},{},{}),'gpt-6.3-astra|high')
+ assert.equal(choose({...settings,mode:astra},{},{catalog:[sol]}),sol)
+ const learning={recent:[[sol,'Build',[8,0,0,0,8,16,900,800,400,0,0]],[astra,'Build',[10,5,0,0,10,15,0,0,0,0,2]],[sol,'Plan',[80,80,80,0,80,800,0,0,0,0,0]]],
+   older:[[sol,'Build',[100,10,0,0,100,200,0,0,0,0,0]]]}
+ const byTask=taskStats(learning,'Build')
+ assert.equal(byTask[sol].n,108);assert.equal(byTask[sol].cost,2);assert.equal(byTask[sol].cached,50)
+ assert.equal(byTask[astra].failed,2)
+ assert.equal(choose(settings,{},{byTask}),sol)
+ assert.equal(choose({...settings,mode:astra},{},{byTask}),astra)
+ assert.equal(recommend(settings,{},{byTask,catalog:[sol]}).learned,false)
 })
 test('active window budget burns down instead of chasing a rolling target',()=>{
  const cfg={...settings,sessions:1}
@@ -94,4 +102,68 @@ test('an active five-hour balance limits the final evening',()=>{
   assert.equal(limited.today.slots.length,1)
   assert.equal(limited.today.amount,1.6)
   assert.ok(limited.unallocated>47)
+})
+
+function withCredits(weekly,expires=[local(25,23)],options={},change={}){
+ const at=local(22,14),end=local(26,18)+41*60
+ const cfg={...settings,ratio:15.7,begin:1020,finish:1440,...options}
+ const data=read(weekly,24,end-at,{now:at,week:{usedPercent:100-weekly,resetsAt:end},
+   five:{usedPercent:76,resetsAt:local(22,16)+22*60},count:expires.length,detailOk:true,
+   items:expires.map((expiresAt,i)=>({expiresAt,resetType:'codexRateLimits',id:String(i)})),...change})
+ const p=plan(data,cfg,at)
+ return {p,cal:schedule(data,cfg,p,at)}
+}
+test('a refill is separate from live usage and is planned early enough for a second allowance',()=>{
+ const {cal,p}=withCredits(41)
+ assert.equal(p.wl,41);assert.equal(p.need,40)
+ assert.equal(cal.milestone.cost,31);assert.equal(cal.milestone.goal,10)
+ assert.ok(cal.milestone.deadline<local(23,0))
+ assert.equal(cal.total,130)
+ assert.equal(cal.today.slots.length,2)
+ assert.ok(cal.today.slots[1].amount>=.9*15.7)
+ assert.equal(cal.today.amount,31)
+ assert.ok(Math.abs(cal.days.at(-1).goal-1)<.001)
+ assert.ok(cal.unallocated<.01);assert.ok(cal.tight)
+})
+test('optional early work can avoid a rushed first window tomorrow',()=>{
+ const {cal}=withCredits(43)
+ assert.ok(Math.abs(cal.extra.amount-1.6)<.001)
+ assert.equal(cal.milestone.day,1)
+ assert.ok(cal.milestone.deadline<=local(23,19))
+ assert.ok(Math.abs(cal.days[1].slots[0].amount-14.13)<.001)
+ assert.ok(cal.unallocated<.01)
+})
+test('multiple credits, ordered by expiry, never increase the live balance',()=>{
+ const {cal,p}=withCredits(40,[local(25,22),local(24,22)],{ratio:25,begin:0})
+ assert.equal(cal.phases.length,2);assert.equal(cal.phases[0].credit.id,'1')
+ assert.equal(cal.total,219);assert.equal(p.wl,40)
+ assert.ok(cal.phases[1].deadline>cal.phases[0].deadline)
+ assert.ok(Math.abs(cal.days.reduce((n,x)=>n+x.amount,0)+cal.unallocated-cal.total)<.01)
+})
+test('impossible, unconfirmed, future and disabled refills stay out of daily totals',()=>{
+ const early=withCredits(90,[local(22,15)])
+ assert.ok(early.p.creditWarning);assert.equal(early.cal.total,89)
+ assert.equal(withCredits(40,[local(31,22)]).cal.total,39)
+ assert.equal(withCredits(40,undefined,{planCredits:false}).cal.total,39)
+ assert.equal(withCredits(40,undefined,{}, {detailOk:false}).cal.total,39)
+ assert.equal(withCredits(8).cal.total,7)
+ assert.ok(withCredits(8).p.creditWarning)
+})
+test('a ready credit and an armed threshold use the real conditions',()=>{
+ const ready=withCredits(8,undefined,{}, {five:{usedPercent:92,resetsAt:local(22,16)}})
+ assert.equal(ready.cal.milestone.cost,0);assert.equal(ready.cal.total,99)
+ assert.ok(ready.p.redeem)
+ const armed=withCredits(40,undefined,{}, {armed:'0',armedAt:5})
+ assert.equal(armed.cal.milestone.limit,5)
+ assert.equal(armed.cal.milestone.cost,35)
+})
+test('late refills report the missing capacity instead of promising a full spend',()=>{
+ const {cal}=withCredits(41,[local(23,0)],{}, {week:{usedPercent:59,resetsAt:local(23,18)}})
+ assert.ok(cal.unallocated>60)
+ assert.ok(cal.days.at(-1).goal>60)
+})
+test('look ahead when expiry lands shortly after the regular reset',()=>{
+ const {cal}=withCredits(40,[local(26,19)])
+ assert.equal(cal.total,129)
+ assert.ok(cal.milestone.deadline<local(26,18))
 })

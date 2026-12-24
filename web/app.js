@@ -154,19 +154,19 @@ function todayView(){
   const count=promptCount(amount)
   const title=before?.cost===0?'Ready to reset':calendar.milestone?'Still to use today':!p.need?'Weekly goal reached':amount<.05?'Today’s goal reached':'Still to use today'
   const windows=calendar.slots.map(slot=>`<div class="window-entry"><div class="row slot"><span>${date(slot.start)} · ${range(slot.start,slot.end)}${slot.start<d.five.resetsAt?' · Now':''}</span><b class="purple">${p.ratio?'Use ≈ '+percent(slot.amount*100/p.ratio):slot.balance+'% left'}</b></div>${calendar.phases.some(phase=>phase.deadline===slot.end)?'<div class="mint small">Use reset here · check both limits</div>':''}</div>`).join('')
-  return `<div class="grid split"><section class="stack plan">
-    <div class="between"><h2>${title}</h2>${go('Settings','Edit goal')}</div>
+  return `<div class="stack plan">
+    <h2>${title}</h2>
     <div class="flex numbers"><div class="big">${percent(amount)}</div><span class="muted">of your weekly limit${today.slots.some(x=>x.phase>0&&x.amount>0)?' including refill':''}</span></div>
     <div class="between"><span>Weekly balance now <b>${p.wl}%</b></span><span>${before?"Before reset":"Aim for"} <b class="mint">${percent(before?.goal??today.goal)} left</b></span></div>
     <div class="progress"><div style="width:${total?100*spent/total:100}%"></div></div>
     <div class="between small"><span>${percent(spent)} used today</span><span>${percent(total)} planned today</span></div>
     <p>${advice()}</p>
-  </section><section class="stack"><h2>${count==='Learning'?'Learning your prompt size':count==='Under 1'?'Less than one typical prompt':count+' more prompts today'}</h2>
+  </div><div class="stack prompt-plan"><h2>${count==='Learning'?'Learning your prompt size':count==='Under 1'?'Less than one typical prompt':count+' more prompts today'}</h2>
     <p>${esc(nameOf(model))} · ${costFor(model)?'About '+percent(costFor(model))+' of the week per prompt from '+sourceFor(model)+'.':'Needs five measurable prompts and a visible change in usage.'}</p>
     <div class="foot"><h3 id="window-heading">5-hour windows until weekly reset</h3>
     ${windows?`<div id="window-frame" class="window-frame"><div id="window-list" class="window-list" tabindex="0" role="region" aria-labelledby="window-heading">${windows}</div></div>
     <p class="small">${p.ratio?'Targets use the 5-hour allowance. ':''}Future windows are estimated.</p>`:'<p class="small">Waiting for a 5-hour window from Codex.</p>'}</div>
-  </section></div>`
+  </div>`
 }
 function weekView(){
   const cost=costFor(model)
@@ -178,18 +178,27 @@ function weekView(){
     const label=i?new Date(row.day*1000).toLocaleDateString('en-US',{weekday:'short',day:'numeric',month:'short'}):'Today'
     return `<tr><td>${label}${row.resets?.map(r=>'<br><small class="mint">Reset by '+time(r.deadline)+'</small>').join('')||''}</td><td>${row.slots.length}</td><td><span class="bar" style="width:${90*row.amount/Math.max(1,...calendar.days.map(r=>r.amount))}px"></span>${percent(row.amount)}</td><td>${prompts==null?'—':prompts}</td><td>${row.resets?.length?percent(row.resets[0].goal)+' → ':''}${percent(row.goal)}</td></tr>`
   }).join('')
-  return `<section class="stack"><div class="between"><h2>By ${full(d.week.resetsAt)}</h2>${go('Settings','Edit goal')}</div>
+  return `<div class="stack week-plan">
   <div class="summary"><div><small>Planned weekly usage</small><h2 class="mint">${num(calendar.total)} points · finish at ${s.reserve}%</h2></div><div><small>Prompts to your goal</small><h2>${promptCount(calendar.total)}</h2></div><div><small>Prompts to reach 0%</small><h2>${promptCount(calendar.total+s.reserve)}</h2></div></div>
-  <table><thead><tr><th>Day</th><th>Windows starting</th><th>Use from weekly limit</th><th>≈ Prompts</th><th>End day with</th></tr></thead><tbody>${rows}</tbody></table>
-  <p>${esc(nameOf(model))} · ${cost?'Prompt counts are rounded. Larger tasks can use much more.':'Learning your average cost.'} ${calendar.milestone?"Totals include the planned refill. One point is 1% of a full week.":"Targets are grouped by the day each window starts."} Your plan updates after each sync.</p></section>`
+  <div class="scrollTable"><table><thead><tr><th>Day</th><th>Windows starting</th><th>Use from weekly limit</th><th>≈ Prompts</th><th>End day with</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <p>${esc(nameOf(model))} · ${cost?'Prompt counts are rounded. Larger tasks can use much more.':'Learning your average cost.'} ${calendar.milestone?"Totals include the planned refill. One point is 1% of a full week.":"Targets are grouped by the day each window starts."} Your plan updates after each sync.</p></div>`
 }
 function overview(){
   const view=s.period==='week'
   return `<div class="grid">${meter(d.week,true)}${meter(d.five,false)}</div>
   ${p.ready&&!error?`${nextPrompt()}
   ${resetPlan()}
-  <div class="between"><div class="switch"><button data-view="today" aria-pressed="${!view}">Today</button><button data-view="week" aria-pressed="${view}">This week</button></div>${forecast()}</div>
-  ${view?weekView():todayView()}
+  <section class="forecast-board ${view?'weekly':'daily'}" aria-label="Usage forecast">
+    <div class="forecast-tools">
+      <div class="switch" role="group" aria-label="Forecast period">
+        <button data-view="today" aria-pressed="${!view}">Today</button>
+        <button data-view="week" aria-pressed="${view}">This week</button>
+      </div>
+      ${go('Settings','Edit goal')}
+      ${forecast()}
+    </div>
+    ${view?`<h2 class="deadline">By ${full(d.week.resetsAt)}</h2>${weekView()}`:todayView()}
+  </section>
   ${calendar.unallocated>.05?`<div class="note">Even with full use of each available window, about ${percent(calendar.unallocated)} of your week may go unused above your goal.</div>`:''}`:`<div class="note">${advice()} ${link('usage','Check Codex Usage')}</div>`}
   ${d.count>0&&!calendar?.milestone?`<section class="between strip"><div class="flex"><span class="symbol warn">${icon('Resets',21)}</span><div><h3>${esc(p.credit?.title||'Earned reset')} <small> · ${d.count} available</small></h3><p>${creditText()} ${d.armed?' · Auto-use at '+d.armedAt+'%':' · Manual use'}</p>
 </div></div>${go('Resets','Review')}</section>`:''}
@@ -237,7 +246,7 @@ function comparison(){
   ${saved?`<details><summary>Earlier manual ratings (${s.ratings.length})</summary><p>Saved for reference. Recommendations now use observed follow-ups.</p>${saved}</details>`:''}</section>`
 }
 function forecast(){
-  return `<div class="flex"><span class="small">Forecast using</span>${select('mode',[['auto','Auto · '+nameOf(p.rec.name)],...picks()],s.mode)}</div>`
+  return `<div class="flex forecast-model"><span class="small">Forecast using</span>${select('mode',[['auto','Auto · '+nameOf(p.rec.name)],...picks()],s.mode)}</div>`
 }
 
 function creditText(){
@@ -280,6 +289,7 @@ function guide(){
  ['How does Pace learn?', 'A leading label takes priority. Use [feedback] to share impressions. Pace tracks its cost separately and keeps the previous task available for later fixes and rechecks. Without a label, Pace uses keywords. A fix or recheck counts against the preceding task in the same local chat, within seven days. Further checks stay with that task. A new feature or a normal change starts fresh. A stopped prompt does not prove a failure. Background reviews and subagent sessions are excluded. Missing or ambiguous history can affect results.'],
  ['Why this recommendation?', 'Pace starts with a rule of thumb, then compares available options with at least five measurable prompts and some usage for this task. It favors fewer fixes, counts reported failures twice and rechecks a quarter as much as fixes and favors lower cost, especially when low. Older measurements count less. Complex tasks require high effort or above for learned suggestions. Pace cannot judge the actual quality of an answer.'],
  ['Is there a fixed five-hour to weekly ratio?',`OpenAI doesn’t publish a guaranteed conversion. Pace groups readings by both reset times, keeps windows with at least 20 five-hour points of movement and divides total weekly change by total five-hour change. It uses up to 20 recent qualifying windows and needs at least two. Rounding, plan changes, shared work and concurrent sessions can move the estimate. ${a?.ratio?'Your observed range is '+num(a.low)+'–'+num(a.high)+' weekly points per full window.':''}`],
+ ['How do I read the forecast?', 'On Overview, choose Today for the weekly percentage still to use today and your remaining five-hour windows. Choose This week for daily targets up to the reset date shown in the center. Forecast using sets the model and effort for prompt estimates in both views. Auto follows the Next prompt recommendation. Picking a model here leaves your Codex settings unchanged.'],
  ['How much should I use today?', 'Pace spreads the remaining weekly target across all five-hour windows through the reset, including overnight. A partly used window gets capped at its remaining allowance. Missed work moves into the windows still available after the next sync.'],
  ['How are prompts counted?', 'A prompt is a request you send. Pace counts completed requests in local Codex history. Tool calls inside one reply count together. A follow-up correction is another prompt. Pace estimates weekly cost from average five-hour use per prompt and your measured conversion.'],
  ["How do resets affect my day?","Pace looks for the first time both balances can be low enough. It works through known full resets in expiry order and looks one week ahead for tight deadlines. Each refill adds a separate stretch of work toward your regular weekly goal. Short windows can count as full allowances, so this is an optimistic estimate. You may need to start earlier. After redemption Pace checks the real timers again. Auto-use requires your approval for each credit."],
@@ -299,7 +309,20 @@ function updateWindowEdges(){
 }
 window.addEventListener("resize",updateWindowEdges)
 
+// Leave only enough room below a shorter forecast to keep its controls stationary.
+function keepForecastPosition(){
+ const main=$('main')
+ main.style.minHeight=Math.max(0,scrollY+innerHeight-main.offsetTop)+'px'
+}
+window.addEventListener('scroll',()=>{
+ const main=$('main')
+ if(main.style.minHeight && scrollY+innerHeight<main.offsetTop+parseFloat(main.style.minHeight)){
+   keepForecastPosition()
+ }
+},{passive:true})
+window.addEventListener('resize',()=>{$('main').style.minHeight=''})
 function render(){
+ if(tab!=='Overview')$('main').style.minHeight=''
  const oldList=$('window-list')
  const scrollTop=oldList?.scrollTop??0
  const refocus=oldList&&document.activeElement===oldList
@@ -326,6 +349,8 @@ function render(){
  }
  let html=tab==='Guide'?guide():tab==='Settings'?settings():!d?`<section class="empty stack"><h2>${error?'Codex unavailable':'Reading your limits…'}</h2><p>${error?'Open Codex and sign in with ChatGPT. Pace requires a recent Codex desktop installation or codex.exe on PATH.':'Connecting to your local Codex app server'}</p>${error?link('usage','Open Usage'):''}</section>`:tab==='Overview'?overview():tab==='Models'?comparison():resets()
  $('main').innerHTML=`<div class="between title"><h1>${title}</h1>${d?`<div class="flex small"><i class="dot ${error?'warn':'mint'}"></i>${error?'Last reading':'Synced'} ${time(d.now)} · Local time</div>`:''}</div>`+html
+ const main=$('main')
+ if(main.style.minHeight && main.offsetHeight>parseFloat(main.style.minHeight)+1)main.style.minHeight=''
  const list=$('window-list')
  if(list){
    list.scrollTop=scrollTop
@@ -373,7 +398,14 @@ document.addEventListener('click',e=>{
  if(b.dataset.picker){openPicker(b);return}
  let {act,tab:next,link:to,redeem,arm}=b.dataset
  if(arm!=null&&!syncing){const id=d.items[+arm]?.id;send('arm',!id||id===d.armed?'':id,{key:d.key,threshold:s.threshold})}
- if(b.dataset.view){s.period=b.dataset.view;save();render()}
+ if(b.dataset.view){
+   if(s.period===b.dataset.view)return
+   keepForecastPosition()
+   s.period=b.dataset.view
+   save();render()
+   document.querySelector('[data-view="'+s.period+'"]').focus({preventScroll:true})
+   return
+ }
  if(b.dataset.pin){$('mode').value=s[b.dataset.pin];$('mode').dispatchEvent(new Event('change',{bubbles:true}));toast('Forecast updated')}
  if(b.dataset.remove!=null){
    const index=Number(b.dataset.remove)
@@ -403,6 +435,7 @@ document.addEventListener('change',e=>{
 
  if(!Object.hasOwn(defaults,k))return
  s[k]=el.type==='checkbox'?el.checked:typeof defaults[k]==='number'?Number(el.value):el.value
+ if(k==='mode'&&tab==='Overview')keepForecastPosition()
  save();render();toast('Saved')
 })
 let pendingReading=null

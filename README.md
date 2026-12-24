@@ -17,6 +17,8 @@ Pace refreshes the allowance roughly every two minutes while running. Times are 
 
 ## Forecasts
 
+On Overview, use **Today** for the remaining work today or **This week** for the daily breakdown. The model picker at the top right of the forecast applies to both views. **Auto** follows the Next prompt recommendation. A specific model and effort stay selected until you change them or they become unavailable. This setting only affects Pace’s estimates.
+
 The weekly goal defaults to 1% remaining. Pace spreads the remaining target across all five-hour windows through the weekly reset, including overnight. The current window is capped at the reported balance. Later targets increase if you miss a window. Future windows assume you resume as soon as possible. Today and This week group windows by their local start date. Earned resets have separate budgets before and after each planned refill.
 
 Pace estimates weekly points per full five-hour window from up to 20 recent groups of readings sharing both reset timestamps, allowing two minutes of drift. It requires at least two groups with 20 or more five-hour points of movement and positive weekly movement. It divides total weekly movement by total five-hour movement and multiplies by 100. No fixed ratio is assumed. The capacity warning assumes back-to-back windows and full consumption even in a partial final window. It is optimistic.

@@ -109,25 +109,32 @@ void Prompt(string message,bool abort=false){
     Write("event_msg",new {type=abort?"turn_aborted":"task_complete"});
 }
 Prompt("[build] PRIVATE_SENTINEL");
+Prompt("[Feedback] The earlier fix worked well, thank you!");
 Prompt("[failed] please try again");
 Prompt("please scan it again");
 Prompt("[change] change the color");
 Prompt("[debug] stopped",true);
 var helper=Path.Combine(session,"assistant.jsonl");
 File.WriteAllText(helper,File.ReadAllText(log).Replace("\"creator_account_id\":\"test\"","\"creator_account_id\":\"test\",\"source\":{\"subagent\":{}}"));
+// Simulate the prior version classifying a feedback-only prompt as general work.
+Learning.Update("test",[[clock-1,clock,"gpt-test","medium",1L,100L,"Other",0,0,"done",80L,50L,false,0]],Store.Now,[],false);
 var history=new History();
 JsonNode Inspect()=>JsonSerializer.SerializeToNode(history.Load("test",["gpt-test|medium"]))!;
 var scan=Inspect();
-Check(scan["turns"]!.AsArray().Count==5&&scan["turns"]![0]![6]!.ToString()=="Build","task metadata, interruption and background exclusion");
+Check(scan["turns"]!.AsArray().Count==6&&scan["turns"]![0]![6]!.ToString()=="Build","task metadata, interruption and background exclusion");
 Check((int)scan["turns"]![0]![7]! == 1&&(int)scan["turns"]![0]![8]! == 1&&(int)scan["turns"]![0]![13]! == 1,"fix, failure and recheck linked to original answer");
-Check((long)scan["turns"]![0]![11]! == 100&&scan["turns"]![4]![9]!.ToString()=="stopped","cached inputs and interruption separated");
+Check((long)scan["turns"]![0]![11]! == 100&&scan["turns"]![5]![9]!.ToString()=="stopped","cached inputs and interruption separated");
+Check(!scan["learning"]!["recent"]!.AsArray().Any(row=>row![1]!.ToString()=="Other"),"reclassified feedback removes its old bucket");
+var feedback=scan["learning"]!["recent"]!.AsArray().Single(row=>row![1]!.ToString()=="Feedback")![2]!;
+Check((int)feedback[0]! == 1 && (int)feedback[4]! == 1 && (int)feedback[9]! == 1,"feedback has its own measured prompt");
+Check((int)feedback[1]! == 0 && (int)feedback[2]! == 0 && (int)feedback[10]! == 0,"feedback leaves subsequent corrections linked to the original work");
 Check(JsonNode.DeepEquals(scan["learning"],Inspect()["learning"]),"rescans never double-count learning");
 Check(!scan.ToJsonString().Contains("PRIVATE_SENTINEL")&&!Inspect().ToJsonString().Contains("PRIVATE_SENTINEL"),"prompt text does not reach the dashboard");
 var archive=file(Path.Combine("Learning",key,"summary.json.gz"));
 using(var zip=new System.IO.Compression.GZipStream(File.OpenRead(archive),System.IO.Compression.CompressionMode.Decompress))
 using(var reader=new StreamReader(zip))Check(!reader.ReadToEnd().Contains("PRIVATE_SENTINEL"),"no prompt text in compressed history");
 var aged=JsonSerializer.SerializeToNode(Learning.Update("test",[],Store.Now+40*86400,[],false))!;
-Check(aged["recent"]!.AsArray().Count==0&&aged["older"]!.AsArray().Count==5,"old days compact to annual totals");
+Check(aged["recent"]!.AsArray().Count==0&&aged["older"]!.AsArray().Count==6,"old days compact to annual totals");
 Check(JsonNode.DeepEquals(aged,JsonSerializer.SerializeToNode(Learning.Update("test",[],Store.Now+41*86400,[],false))),"annual compaction is idempotent");
 var heavy=Enumerable.Range(0,Learning.MaxBuckets+100).Select(i=>new object[]{Store.Now-1,Store.Now,"test-"+i,"high",1L,25L,"Plan",0,0,"done",10L,5L,false,0}).ToList();
 var limited=JsonSerializer.SerializeToNode(Learning.Update("stress",heavy,Store.Now,["test-4195|high"],false))!;

@@ -67,24 +67,41 @@ section .between,.switch+div,.grid .row{flex-wrap:wrap}
 
 /* Keep the same viewport and tab geometry on short and scrolling pages. */
 html{scrollbar-width:none;overflow-y:scroll}
-header{position:sticky;top:0;z-index:4}
-.top{display:grid;grid-template-columns:auto 1fr auto;gap:clamp(18px,4vw,55px)}
+header{position:sticky;top:0;z-index:4;-webkit-app-region:drag;app-region:drag;user-select:none}
+header button,#windowControls{-webkit-app-region:no-drag;app-region:no-drag}
+.top{width:100%;padding:0 10px 0 clamp(18px,4vw,54px);display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:clamp(18px,2vw,34px)}
+#windowControls{display:flex;align-items:center;gap:2px;position:relative}
+#windowControls:before{content:"";position:absolute;left:-9px;height:22px;border-left:1px solid var(--line)}
+#windowControls button{justify-content:center;padding:0;width:42px;height:38px;background:none;border:0;color:var(--muted);border-radius:7px}
+#windowControls button:hover{background:#27313f;color:white}
+#windowControls [data-window=close]:hover{background:#c42b3c}
+#windowControls button:focus-visible{outline:2px solid var(--mint)}
+#windowControls svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.15}
+#maximize:not(.restore) path,#maximize.restore rect{display:none}
 .top nav{justify-self:start}
 .top nav button{font-size:14px;font-weight:550;line-height:20px;flex:none}
 .count{display:inline-block;width:2ch;font-weight:550}
 #actions{justify-self:end;gap:9px;white-space:nowrap}
 #actions .icon{width:38px;height:38px;justify-content:center}
 #actions .badge{display:inline-flex;justify-content:center;min-width:58px}
-@media(max-width:1000px){
-  .top{gap:16px}
+@media(max-width:1080px){
+  .top{gap:16px;padding-left:18px}
   .top nav{gap:14px}
   .top nav button svg{display:none}
   #actions{gap:5px}
 }
-@media(max-width:780px){
-  .top{grid-template-columns:1fr auto;height:94px;gap:0;padding-top:5px}
+@media(max-width:920px){
+  .top{grid-template-columns:1fr auto auto;height:94px;gap:0 16px;padding-top:5px}
+  #windowControls{grid-row:1;grid-column:3}
   .top nav{grid-row:2;grid-column:1/-1;justify-self:stretch;justify-content:space-between;height:42px;width:auto}
   #actions{grid-row:1;grid-column:2}
+}
+@media(max-width:600px){
+  #actions .badge{display:none}
+  #windowControls button{width:32px}
+  .top{gap:0 9px;padding-inline:8px}
+  #windowControls:before{display:none}
+  .brand{font-size:0;gap:0}
 }
 :root{--pick-line:color-mix(in srgb,var(--mint) 46%,var(--line));--pick-fill:color-mix(in srgb,var(--mint) 13%,var(--card));--spark:color-mix(in srgb,var(--mint) 40%,#64ddff)}
 .spark{color:var(--spark);vertical-align:-3px;flex:none}

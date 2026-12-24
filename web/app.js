@@ -54,6 +54,7 @@ let calendar
 const taskChoices=[
   ['Question','Ask a general question'],
   ['TaskQuestion','Ask about current work'],
+  ['Feedback','Share feedback'],
   ['PlanApp','Plan a new app'],
   ['Plan','Plan an existing project'],
   ['Research','Research'],
@@ -84,6 +85,7 @@ function nextPrompt(){
     s.complexity==='Complex'?'For work with many moving parts, start with more reasoning.':
     s.complexity==='Small'?'For a small, clear request, start with moderate effort.':
     p.low?'With little allowance left, split the job into small steps.':
+    p.task==='Feedback'?'Use this for impressions and suggestions about the result.':
     ['Question','TaskQuestion'].includes(p.task)?'Start with moderate effort for a straightforward answer.':
     ['Build','Debug','Fix'].includes(p.task)?'Start here for new builds and hard-to-trace mistakes.':
     ['Add','Review','Recheck'].includes(p.task)?'Allow extra reasoning for changes that need checking.':'Start here for a focused plan or revision.'
@@ -275,7 +277,7 @@ function guide(){
  const topics=[
  ['What task should I choose?', 'Use [plan-app] to plan a new app, [build] for the first implementation and [add] for a new feature in an existing app. Use [change] to revise an existing feature. Use [release] when the changes are already in source and you only want to ship them. For an addition you also want to ship, use [add] and say whether to publish. Use [task-question] for a question about the work already underway. Auto uses the latest local request from the past day, which may come from a different chat. You can always override it. Selecting a model here only changes the forecast.'],
  ['How does request length affect the estimate?', 'Pace uses the length of the latest matching local request when it has at least five measured prompts of similar length for that task and model. Otherwise it falls back to broader history. New task types can borrow cost estimates from related history while Pace collects enough data. The estimate tells you which history it used. A short request can still need substantial context or tool use.'],
- ['How does Pace learn?', 'A leading label takes priority. Without one, Pace uses keywords. A fix or recheck counts against the preceding task in the same local chat, within seven days. Further checks stay with that task. A new feature or a normal change starts fresh. A stopped prompt does not prove a failure. Background reviews and subagent sessions are excluded. Missing or ambiguous history can affect results.'],
+ ['How does Pace learn?', 'A leading label takes priority. Use [feedback] to share impressions. Pace tracks its cost separately and keeps the previous task available for later fixes and rechecks. Without a label, Pace uses keywords. A fix or recheck counts against the preceding task in the same local chat, within seven days. Further checks stay with that task. A new feature or a normal change starts fresh. A stopped prompt does not prove a failure. Background reviews and subagent sessions are excluded. Missing or ambiguous history can affect results.'],
  ['Why this recommendation?', 'Pace starts with a rule of thumb, then compares available options with at least five measurable prompts and some usage for this task. It favors fewer fixes, counts reported failures twice and rechecks a quarter as much as fixes and favors lower cost, especially when low. Older measurements count less. Complex tasks require high effort or above for learned suggestions. Pace cannot judge the actual quality of an answer.'],
  ['Is there a fixed five-hour to weekly ratio?',`OpenAI doesn’t publish a guaranteed conversion. Pace groups readings by both reset times, keeps windows with at least 20 five-hour points of movement and divides total weekly change by total five-hour change. It uses up to 20 recent qualifying windows and needs at least two. Rounding, plan changes, shared work and concurrent sessions can move the estimate. ${a?.ratio?'Your observed range is '+num(a.low)+'–'+num(a.high)+' weekly points per full window.':''}`],
  ['How much should I use today?', 'Pace spreads the remaining weekly target across all five-hour windows through the reset, including overnight. A partly used window gets capped at its remaining allowance. Missed work moves into the windows still available after the next sync.'],
@@ -367,6 +369,7 @@ function reminders(previous){
 document.addEventListener('click',e=>{
  let b=e.target.closest('button')
  if(!b)return
+ if(b.dataset.window){send('window',b.dataset.window);return}
  if(b.dataset.picker){openPicker(b);return}
  let {act,tab:next,link:to,redeem,arm}=b.dataset
  if(arm!=null&&!syncing){const id=d.items[+arm]?.id;send('arm',!id||id===d.armed?'':id,{key:d.key,threshold:s.threshold})}
@@ -405,6 +408,13 @@ document.addEventListener('change',e=>{
 let pendingReading=null
 window.chrome.webview.addEventListener('message',event=>receive(event.data))
 function receive(m){
+ if(m.type==='windowState'){
+  const button=$('maximize')
+  button.classList.toggle('restore',m.maximized)
+  button.title=m.maximized?'Restore Down':'Maximize'
+  button.setAttribute('aria-label',button.title)
+  return
+ }
  if(m.type==='version'){version=m.version;if(['Models','Resets','Guide','Settings'].includes(m.previewTab))tab=m.previewTab;return}
  if(m.type==='notice'){if($('labels')?.open)$('copyStatus').textContent=m.text;else toast(m.text);return}
  if(m.type==='sync'){syncing=true;header();return}
@@ -448,6 +458,7 @@ setInterval(()=>{if(tab==='Overview'&&d&&!syncing&&!activePicker)render()},60000
 const labels=[
  ['question','Ask a general question.'],
  ['task-question','Ask about the work already underway.'],
+ ['feedback','Share what worked or how the result felt.'],
  ['plan-app','Plan a new app before its first build.'],
  ['plan','Plan work on an existing project.'],
  ['research','Investigate a question or compare options.'],

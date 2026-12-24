@@ -186,7 +186,10 @@ sealed class History
                             origin[index]=(int)origin[index]+1;
                             if(log.Failed)origin[13]=(int)origin[13]+1;
                         }
-                    }else log.Origin=stopped?null:prompt;
+                    }else if(log.Task!="Feedback"){
+                        // A later fix still refers to the work discussed before the feedback.
+                        log.Origin=stopped?null:prompt;
+                    }
                     log.Turns.Add(prompt);
                 }
                 log.Start=0;

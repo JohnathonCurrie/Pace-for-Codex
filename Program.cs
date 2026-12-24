@@ -1,6 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -34,6 +35,55 @@ sealed class Dashboard:Form
     Updates.Release? available;
     readonly bool preview;
     const string Origin="https://pace.invalid/";
+    // Keep the system menu and native sizing frame. The web header supplies the caption.
+    protected override CreateParams CreateParams
+    {
+        get{
+            const int WS_CAPTION=0x00C00000;
+            var parameters=base.CreateParams;
+            parameters.Style&=~WS_CAPTION;
+            return parameters;
+        }
+    }
+    [DllImport("user32.dll")]
+    static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if(OperatingSystem.IsWindowsVersionAtLeast(10,0,22000)){
+            const int DWMWA_BORDER_COLOR=34;
+            int none=unchecked((int)0xFFFFFFFE);
+            DwmSetWindowAttribute(Handle,DWMWA_BORDER_COLOR,ref none,sizeof(int));
+        }
+    }
+    // Windows leaves a light sizing strip above a captionless window. Extend
+    // the dark client area over it, keeping the top few pixels for resizing.
+    int ResizeStrip=>WindowState==FormWindowState.Maximized?0:LogicalToDeviceUnits(6);
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if(WindowState!=FormWindowState.Minimized)Padding=new Padding(0,ResizeStrip,0,0);
+    }
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCCALCSIZE=0x83, WM_NCHITTEST=0x84, HTCLIENT=1, HTTOP=12, HTTOPLEFT=13, HTTOPRIGHT=14;
+        if(m.Msg==WM_NCCALCSIZE && m.WParam!=0){
+            var top=Marshal.ReadInt32(m.LParam,sizeof(int));
+            base.WndProc(ref m);
+            // The managed WindowState still describes the previous size at this point.
+            if(!IsZoomed(m.HWnd))
+                Marshal.WriteInt32(m.LParam,sizeof(int),top);
+            return;
+        }
+        base.WndProc(ref m);
+        if(m.Msg==WM_NCHITTEST && m.Result==HTCLIENT && ResizeStrip>0){
+            var point=PointToClient(new Point(unchecked((int)m.LParam)));
+            if(point.Y<ResizeStrip)
+                m.Result=point.X<ResizeStrip?HTTOPLEFT:point.X>=ClientSize.Width-ResizeStrip?HTTOPRIGHT:HTTOP;
+        }
+    }
     public Dashboard(bool preview)
     {
         this.preview=preview;
@@ -43,7 +93,7 @@ sealed class Dashboard:Form
         StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(1160,Math.Min(960,Screen.FromPoint(Cursor.Position).WorkingArea.Height-65));
         MinimumSize=new Size(760,600);
-        BackColor=view.DefaultBackgroundColor;
+        BackColor=Color.FromArgb(16,21,28);
         Controls.Add(view);
         var menu=new ContextMenuStrip();
         menu.Items.Add("Show Pace",null,(_,_)=>Restore());
@@ -55,7 +105,8 @@ sealed class Dashboard:Form
         FormClosed+=(_,_)=>{tray.Dispose();poll.Dispose();check.Dispose();};
         Shown+=async (_,_)=>{try{await Start();}catch{MessageBox.Show("Pace needs the Microsoft Edge WebView2 runtime. Check that it’s installed, then reopen Pace.","Pace");Close();}};
     }
-    void Restore(){Show();WindowState=FormWindowState.Normal;Activate();}
+    void Restore(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();}
+    void SendWindowState()=>Send(new{type="windowState",maximized=WindowState==FormWindowState.Maximized});
     async Task Start()
     {
         var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Store.Root,"Browser"));
@@ -64,6 +115,13 @@ sealed class Dashboard:Form
         core.Settings.AreDefaultContextMenusEnabled=false;
         core.Settings.AreDevToolsEnabled=false;
         core.Settings.IsStatusBarEnabled=false;
+        core.Settings.IsNonClientRegionSupportEnabled=true;
+        var lastState=WindowState;
+        Resize+=(_,_)=>{
+            if(lastState==WindowState)return;
+            lastState=WindowState;
+            SendWindowState();
+        };
         core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
         core.WebResourceRequested+=(_,e)=>{
             var uri=new Uri(e.Request.Uri);
@@ -126,7 +184,15 @@ sealed class Dashboard:Form
     {
         string value=msg["value"]?.ToString()??"";
         switch(msg["type"]?.ToString()){
+            case "window":
+                switch(value){
+                    case "minimize":WindowState=FormWindowState.Minimized;break;
+                    case "maximize":WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;break;
+                    case "close":BeginInvoke(Close);break;
+                }
+                break;
             case "ready":
+                SendWindowState();
                 Send(new{type="version",version=Updates.Version,previewTab=preview?Environment.GetEnvironmentVariable("PACE_PREVIEW_TAB"):null});
                 poll.Start();check.Start();_=Check();await RefreshUsage();break;
             case "arm" when !preview && !busy:

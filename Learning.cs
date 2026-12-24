@@ -8,7 +8,7 @@ static class Learning
 {
     // A correction or a second inspection is a follow-up, not a quality score.
     static readonly Dictionary<string,string> Labels=new(StringComparer.OrdinalIgnoreCase){
-        ["question"]="Question",["task-question"]="TaskQuestion",
+        ["feedback"]="Feedback",["question"]="Question",["task-question"]="TaskQuestion",
         ["plan"]="Plan",["planning"]="Plan",["plan-app"]="PlanApp",
         ["research"]="Research",["build"]="Build",["release"]="Release",
         ["add"]="Add",["addition"]="Add",["change"]="Change",["revise"]="Change",
@@ -97,8 +97,16 @@ static class Learning
             return new Bucket((long)t[0]/86400,t[2]+"|"+t[3],(string)t[6],totals);
         });
         var fresh=Fold(recent);
-        var keys=fresh.ToDictionary(x=>(x.Day,x.Name,x.Task));
-        var retained=saved.Where(b=>b.Day<cutoff||!keys.ContainsKey((b.Day,b.Name,b.Task)))
+        // Reclassifying an old [feedback] can empty its previous task bucket.
+        // Replace the complete day/model group only when all of its prompts
+        // are accounted for. Otherwise preserve buckets from missing logs.
+        var keys=fresh.Select(x=>(x.Day,x.Name,x.Task)).ToHashSet();
+        var groups=saved.Where(x=>x.Day>=cutoff).ToLookup(x=>(x.Day,x.Name));
+        static long Count(IEnumerable<Bucket> group)=>group.Sum(x=>x.Totals[0]+x.Totals[3]);
+        var reclassified=fresh.GroupBy(x=>(x.Day,x.Name))
+            .Where(group=>group.Any(x=>x.Task=="Feedback")&&Count(group)>=Count(groups[group.Key]))
+            .Select(group=>group.Key).ToHashSet();
+        var retained=saved.Where(b=>!reclassified.Contains((b.Day,b.Name))&&!keys.Contains((b.Day,b.Name,b.Task)))
             .Select(b=>b.Day>0?b with{Day=Period(b.Day)}:b);
         var rows=Fold(retained.Concat(fresh)).OrderByDescending(x=>x.Day>0)
             .ThenByDescending(x=>current.Count==0||current.Contains(x.Name))

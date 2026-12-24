@@ -4,6 +4,11 @@
 <body><header><div class="wrap top">
 <div class="brand"><svg width="37" height="28" viewBox="0 0 38 24" fill="currentColor"><path d="M0 22 10 2h7L7 22zm11 0L21 2h7L18 22zm11 0 5-10h7l-5 10z"/></svg>Pace</div>
 <nav id="nav"></nav><div class="flex right" id="actions"></div>
+<div id="windowControls" role="group" aria-label="Window controls">
+<button data-window="minimize" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.5h12"/></svg></button>
+<button data-window="maximize" aria-label="Maximize" title="Maximize" id="maximize"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11"/><path d="M5.5 5.5v-3h8v8h-3 M2.5 5.5h8v8h-8z"/></svg></button>
+<button data-window="close" aria-label="Close" title="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5l11 11m0-11-11 11"/></svg></button>
+</div>
 </div></header><div class="wrap"><div id="alert"></div><main id="main"><div class="empty">Connecting to Codex…</div></main></div>
 <div id="toast" role="status"></div><div id="tooltip" hidden></div><dialog id="labels" aria-labelledby="labelHeading" class="stack">
 <div class="between"><h2 id="labelHeading">Copy a prompt label</h2><button data-act="closeLabels" autofocus>Close</button></div>

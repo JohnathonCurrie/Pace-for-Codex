@@ -150,3 +150,19 @@ dialog::backdrop{background:#02060ab8;backdrop-filter:blur(4px)}
 #labelList button:focus-visible{outline:2px solid var(--mint)}
 @media(max-width:950px){.selectors{grid-template-columns:1.3fr 1fr;gap:12px}.coach,.refill{padding:15px}.stages{grid-template-columns:repeat(auto-fit,minmax(185px,1fr))}}
 @media(max-width:640px){.selectors{grid-template-columns:1fr}.coach>.between,.stages{align-items:start}#labelList button{grid-template-columns:98px 1fr}#labelList small{display:none}}
+
+.window-frame{position:relative;margin:5px 0 8px}
+.window-list{max-height:136px;overflow-y:auto;overscroll-behavior:contain;scrollbar-color:auto;padding-right:5px}
+.window-list:focus-visible{outline:1px solid var(--pick-line);outline-offset:2px;border-radius:5px}
+.window-list::-webkit-scrollbar{width:8px}
+.window-list::-webkit-scrollbar-track{background:transparent}
+.window-list::-webkit-scrollbar-thumb{background:transparent;border:2px solid transparent;border-radius:999px;background-clip:padding-box}
+.window-frame:hover .window-list::-webkit-scrollbar-thumb{background-color:#798799}
+.window-frame::before,.window-frame::after{content:"";position:absolute;left:0;right:8px;height:22px;pointer-events:none;opacity:0;transition:opacity .15s}
+.window-frame::before{top:0;background:linear-gradient(var(--card),transparent)}
+.window-frame::after{bottom:0;background:linear-gradient(transparent,var(--card))}
+.window-frame.more-above::before,.window-frame.more-below::after{opacity:1}
+.window-entry .slot{flex-wrap:nowrap;margin:0;padding:6px 0}
+.window-entry:first-child .slot{padding-top:3px}
+.window-entry .slot b{white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.window-frame::before,.window-frame::after{transition:none}}

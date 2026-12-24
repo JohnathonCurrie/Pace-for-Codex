@@ -28,7 +28,7 @@ const link=(to,text)=>`<button class="link" data-link="${to}">${text} ↗</butto
 const go=(to,text)=>`<button class="link" data-tab="${to}">${text} ${icon('arrow',15)}</button>`
 const badge=(text,warn=false)=>`<span class="badge ${warn?'warn':''}"><i class="dot"></i>${text}</span>`
 
-const defaults={reserve:1,threshold:10,warning:10,ratio:0,begin:1020,finish:1440,period:'today',leftModel:sol,rightModel:astra,task:'Auto',complexity:'Standard',mode:'auto',ratings:[],alerts:true,tray:false,planCredits:true}
+const defaults={reserve:1,threshold:10,warning:10,ratio:0,period:'today',leftModel:sol,rightModel:astra,task:'Auto',complexity:'Standard',mode:'auto',ratings:[],alerts:true,tray:false,planCredits:true}
 let d,s={...defaults},p,stats={},model,tab='Overview',error='',syncing=true,version='',update='',updating=false,updateText='Checking…',timeout,lastRefresh=0
 const names=()=>d?.catalog?.length?d.catalog:[...new Set([sol,astra,'gpt-6.2-sol|high','gpt-6.3-astra|high',...Object.keys(stats)])]
 function nameOf(name){
@@ -109,13 +109,12 @@ function resetPlan(){
     const note=p.creditWarning||(s.planCredits&&p.credit?.expiresAt<=d.week?.resetsAt&&!p.ratio?'Waiting for a five-hour to weekly estimate. Set a manual estimate in Settings if needed.':'')
     return note?`<div class="note">${note}</div>`:''
   }
-  const {total,tight,extra,phases,warning}=calendar
+  const {total,tight,phases,warning}=calendar
   return `<section class="refill stack">
     <div class="between"><h2>${a.cost?'Aim to reset by '+full(a.deadline):'Both limits are ready for a reset'}</h2>${tab==='Resets'?badge(d.armed?'Auto-use on':'Manual use',!d.armed):go('Resets','Review reset'+(phases.length>1?'s':''))}</div>
     <div class="stages">${phases.map((x,i)=>`<div><small>Before reset ${i+1} · ${full(x.deadline)}</small><h3>Use ${num(x.cost)} weekly points</h3><p>Both limits at ${x.limit}% or less</p></div>`).join('')}
     <div><small>After refill · by ${full(d.week.resetsAt)}</small><h3>Use ${100-s.reserve} weekly points</h3><p>Finish at ${s.reserve}% weekly</p></div>
     <div><small>Total if refilled</small><h3 class="mint">${num(total)} weekly points</h3><p>≈ ${num(total/p.ratio)} full 5-hour allowances</p></div></div>
-    ${extra?`<p class="warn">Free now? Use at least ${num(extra.amount)} weekly points (about ${percent(100*extra.amount/p.ratio)} of the five-hour limit) before ${time(extra.end)}. Two full windows tonight could then get you to a reset today.</p>`:''}
     ${warning?`<p class="warn">${warning}</p>`:''}
     <p class="small">${tight?'Tight schedule. Some windows are short and may need near-full use. ':''}Assumes a full refill and the same weekly deadline. Pace checks both timers again after use. ${d.armed?'Auto-use covers one credit.':'Use the reset manually or enable auto-use in Resets.'}</p>
   </section>`
@@ -138,9 +137,9 @@ function advice(){
   if(p.creditWarning)return p.creditWarning
   if(!p.need)return 'You’ve reached your weekly goal.'
   if(p.low||p.fl!=null&&stats[model]?.large>p.fl)return 'Save your work before a big request. A large prompt could use the rest of your allowance.'
-  if(calendar.unallocated>.05)return 'Your available hours may be too short to reach your weekly goal.'
-  if(calendar.today.amount<.05)return 'You can stop for today. Pace will recalculate tomorrow.'
-  return 'Watch the weekly percentage above. Stop when it reaches today’s target.'
+  if(calendar.unallocated>.05)return 'The remaining five-hour windows may not have enough capacity to reach your weekly goal.'
+  if(calendar.today.amount<.05)return 'Check the remaining windows. Pace adjusts your targets after each sync.'
+  return 'Follow the current window target. Any unused work rolls into the remaining windows.'
 }
 function range(start,end){
   return time(start)+' – '+(new Date(end*1000).getHours()===0&&new Date(end*1000).getMinutes()===0?'midnight':time(end))
@@ -150,22 +149,21 @@ function todayView(){
   const amount=today.amount
   const total=spent+amount
   const before=today.resets?.[0]
-  const closed=today.end<=today.from
   const count=promptCount(amount)
-  const title=before?.cost===0?'Ready to reset':closed?'No hours left today':calendar.milestone?'Still to use today':!p.need?'Weekly goal reached':amount<.05?'Today’s goal reached':'Still to use today'
-  const windows=today.slots.map(slot=>`<div class="row slot"><span>${range(slot.start,slot.end)}</span><b class="purple">${slot.amount!=null?'Use ≈ '+percent(slot.amount*100/p.ratio):((slot.start<d.five.resetsAt?'Current · ':'Estimated · ')+slot.balance+'% left')}</b></div>${today.resets?.some(r=>r.deadline===slot.end)?'<div class="mint small">Use reset here · check both limits</div>':''}`).join('')
+  const title=before?.cost===0?'Ready to reset':calendar.milestone?'Still to use today':!p.need?'Weekly goal reached':amount<.05?'Today’s goal reached':'Still to use today'
+  const windows=calendar.slots.map(slot=>`<div class="window-entry"><div class="row slot"><span>${date(slot.start)} · ${range(slot.start,slot.end)}${slot.start<d.five.resetsAt?' · Now':''}</span><b class="purple">${p.ratio?'Use ≈ '+percent(slot.amount*100/p.ratio):slot.balance+'% left'}</b></div>${calendar.phases.some(phase=>phase.deadline===slot.end)?'<div class="mint small">Use reset here · check both limits</div>':''}</div>`).join('')
   return `<div class="grid split"><section class="stack plan">
-    <div class="between"><h2>${title}</h2>${go('Settings','Edit hours')}</div>
+    <div class="between"><h2>${title}</h2>${go('Settings','Edit goal')}</div>
     <div class="flex numbers"><div class="big">${percent(amount)}</div><span class="muted">of your weekly limit${today.slots.some(x=>x.phase>0&&x.amount>0)?' including refill':''}</span></div>
     <div class="between"><span>Weekly balance now <b>${p.wl}%</b></span><span>${before?"Before reset":"Aim for"} <b class="mint">${percent(before?.goal??today.goal)} left</b></span></div>
     <div class="progress"><div style="width:${total?100*spent/total:100}%"></div></div>
     <div class="between small"><span>${percent(spent)} used today</span><span>${percent(total)} planned today</span></div>
     <p>${advice()}</p>
-  </section><section class="stack"><h2>${count==='Learning'?'Learning your prompt size':count==='Under 1'?'Less than one typical prompt':count+' more prompts'}</h2>
+  </section><section class="stack"><h2>${count==='Learning'?'Learning your prompt size':count==='Under 1'?'Less than one typical prompt':count+' more prompts today'}</h2>
     <p>${esc(nameOf(model))} · ${costFor(model)?'About '+percent(costFor(model))+' of the week per prompt from '+sourceFor(model)+'.':'Needs five measurable prompts and a visible change in usage.'}</p>
-    <div class="foot"><h3>${closed?'Outside your hours':d.five?'5-hour windows today':'Available today'}</h3>
-    ${closed?'See This week for your next work time.':windows||range(today.from,today.end)}
-    ${windows?'<p class="small">Later windows assume you start as soon as you’re free. Times can shift.</p>':''}</div>
+    <div class="foot"><h3 id="window-heading">5-hour windows until weekly reset</h3>
+    ${windows?`<div id="window-frame" class="window-frame"><div id="window-list" class="window-list" tabindex="0" role="region" aria-labelledby="window-heading">${windows}</div></div>
+    <p class="small">${p.ratio?'Targets use the 5-hour allowance. ':''}Future windows are estimated.</p>`:'<p class="small">Waiting for a 5-hour window from Codex.</p>'}</div>
   </section></div>`
 }
 function weekView(){
@@ -176,12 +174,12 @@ function weekView(){
     cumulative+=row.amount
     const prompts=cost?Math.round(cumulative/cost)-Math.round(prior/cost):null
     const label=i?new Date(row.day*1000).toLocaleDateString('en-US',{weekday:'short',day:'numeric',month:'short'}):'Today'
-    return `<tr><td>${label}${row.resets?.map(r=>'<br><small class="mint">Reset by '+time(r.deadline)+'</small>').join('')||''}</td><td>${row.from<row.end?range(row.from,row.end):'No time left'}</td><td><span class="bar" style="width:${90*row.amount/Math.max(1,...calendar.days.map(r=>r.amount))}px"></span>${percent(row.amount)}</td><td>${prompts==null?'—':prompts}</td><td>${row.resets?.length?percent(row.resets[0].goal)+' → ':''}${percent(row.goal)}</td></tr>`
+    return `<tr><td>${label}${row.resets?.map(r=>'<br><small class="mint">Reset by '+time(r.deadline)+'</small>').join('')||''}</td><td>${row.slots.length}</td><td><span class="bar" style="width:${90*row.amount/Math.max(1,...calendar.days.map(r=>r.amount))}px"></span>${percent(row.amount)}</td><td>${prompts==null?'—':prompts}</td><td>${row.resets?.length?percent(row.resets[0].goal)+' → ':''}${percent(row.goal)}</td></tr>`
   }).join('')
-  return `<section class="stack"><div class="between"><h2>By ${full(d.week.resetsAt)}</h2>${go('Settings','Edit goal & hours')}</div>
+  return `<section class="stack"><div class="between"><h2>By ${full(d.week.resetsAt)}</h2>${go('Settings','Edit goal')}</div>
   <div class="summary"><div><small>Planned weekly usage</small><h2 class="mint">${num(calendar.total)} points · finish at ${s.reserve}%</h2></div><div><small>Prompts to your goal</small><h2>${promptCount(calendar.total)}</h2></div><div><small>Prompts to reach 0%</small><h2>${promptCount(calendar.total+s.reserve)}</h2></div></div>
-  <table><thead><tr><th>Day</th><th>Time left to work</th><th>Use from weekly limit</th><th>≈ Prompts</th><th>End day with</th></tr></thead><tbody>${rows}</tbody></table>
-  <p>${esc(nameOf(model))} · ${cost?'Prompt counts are rounded. Larger tasks can use much more.':'Learning your average cost.'} ${calendar.milestone?"Totals include the planned refill. One point is 1% of a full week.":"Longer evenings get a larger share."} Your plan updates after each sync.</p></section>`
+  <table><thead><tr><th>Day</th><th>Windows starting</th><th>Use from weekly limit</th><th>≈ Prompts</th><th>End day with</th></tr></thead><tbody>${rows}</tbody></table>
+  <p>${esc(nameOf(model))} · ${cost?'Prompt counts are rounded. Larger tasks can use much more.':'Learning your average cost.'} ${calendar.milestone?"Totals include the planned refill. One point is 1% of a full week.":"Targets are grouped by the day each window starts."} Your plan updates after each sync.</p></section>`
 }
 function overview(){
   const view=s.period==='week'
@@ -259,20 +257,10 @@ function resets(){
  <section class="stack"><h2>Why reset early?</h2><p>The expiry is the last chance to use the credit. Waiting until then may leave too few five-hour windows to spend the refill. Pace looks for the first window where both balances can reach your threshold, then reserves time for another full allowance before the weekly reset.</p>
  <p>If an offer lasts into next week, Pace checks whether enough five-hour windows remain then. Unknown offers need a manual review. Keep Pace running for alerts and auto-use.</p></section></div>`
 }
-function hours(from,to){
-  const values=[]
-  for(let i=from;i<=to;i+=15){
-    const label=i===1440?'Midnight':time(new Date(2026,0,1,0,i).getTime()/1000)
-    values.push([i,label])
-  }
-  return values
-}
 function settings(){
  const row=(k,title,note,values)=>`<div class="row"><div><h3>${title}</h3><p>${note}</p></div>${values?select(k,values,s[k]):`<input type="checkbox" aria-label="${title}" id="${k}" ${s[k]?'checked':''}>`}</div>`
  return `${d?`<section class="stack"><h2>Planning</h2>
  ${row('reserve','Weekly goal','How much you want left immediately before reset.',[10,5,3,2,1,0].map(x=>[x,x+'%']))}
- ${row('begin','Free from','Daily start time in your local time zone.',hours(0,s.finish-15))}
- ${row('finish','Finish by','Choose midnight to use the whole evening.',hours(s.begin+15,1440))}
  ${row('warning','Large task warning','Show a caution when either window is at or below this level.',[25,20,15,10,5].map(x=>[x,x+'%']))}
  ${row('threshold','Earned reset threshold','Both windows must be at or below this level.',[25,20,15,10,5,1,0].map(x=>[x,x+'%']))}
  ${row('planCredits','Plan for expiring resets','Budget for work before and after full resets that need attention this week. Redemption stays separate.')}
@@ -290,7 +278,7 @@ function guide(){
  ['How does Pace learn?', 'A leading label takes priority. Without one, Pace uses keywords. A fix or recheck counts against the preceding task in the same local chat, within seven days. Further checks stay with that task. A new feature or a normal change starts fresh. A stopped prompt does not prove a failure. Background reviews and subagent sessions are excluded. Missing or ambiguous history can affect results.'],
  ['Why this recommendation?', 'Pace starts with a rule of thumb, then compares available options with at least five measurable prompts and some usage for this task. It favors fewer fixes, counts reported failures twice and rechecks a quarter as much as fixes and favors lower cost, especially when low. Older measurements count less. Complex tasks require high effort or above for learned suggestions. Pace cannot judge the actual quality of an answer.'],
  ['Is there a fixed five-hour to weekly ratio?',`OpenAI doesn’t publish a guaranteed conversion. Pace groups readings by both reset times, keeps windows with at least 20 five-hour points of movement and divides total weekly change by total five-hour change. It uses up to 20 recent qualifying windows and needs at least two. Rounding, plan changes, shared work and concurrent sessions can move the estimate. ${a?.ratio?'Your observed range is '+num(a.low)+'–'+num(a.high)+' weekly points per full window.':''}`],
- ['How much should I use today?', 'Today splits your weekly balance across the work hours in Settings. A short final evening gets a smaller share. Pace subtracts usage since today’s first reading and moves missed work to later days. If you use 10% of your week starting at 52%, stop at 42%.'],
+ ['How much should I use today?', 'Pace spreads the remaining weekly target across all five-hour windows through the reset, including overnight. A partly used window gets capped at its remaining allowance. Missed work moves into the windows still available after the next sync.'],
  ['How are prompts counted?', 'A prompt is a request you send. Pace counts completed requests in local Codex history. Tool calls inside one reply count together. A follow-up correction is another prompt. Pace estimates weekly cost from average five-hour use per prompt and your measured conversion.'],
  ["How do resets affect my day?","Pace looks for the first time both balances can be low enough. It works through known full resets in expiry order and looks one week ahead for tight deadlines. Each refill adds a separate stretch of work toward your regular weekly goal. Short windows can count as full allowances, so this is an optimistic estimate. You may need to start earlier. After redemption Pace checks the real timers again. Auto-use requires your approval for each credit."],
  ['What happens at zero or mid-task?',`OpenAI says eligible requests can use purchased credits after included usage runs out. There is no guarantee of uninterrupted completion or automatic resumption. Save a checkpoint and ask for a short handoff before a large change. Check the usage page and review unfinished work before continuing. Pace waits for fresh readings after a reset and never assumes the new balance.`],
@@ -301,7 +289,18 @@ function guide(){
  <section>${topics.map(([q,r],i)=>`<details ${i===0?'open':''}><summary>${q}</summary><p>${r}</p></details>`).join('')}</section>
  <section class="stack"><h2>Official OpenAI documentation</h2><div class="flex" style="flex-wrap:wrap;gap:24px">${link('pricing','Limits and pricing')}${link('models','Choosing models')}${link('server','App server')}${link('usage','My usage')}</div></section>`
 }
+function updateWindowEdges(){
+ const list=$("window-list"),frame=$("window-frame")
+ if(!list)return
+ frame.classList.toggle("more-above",list.scrollTop>1)
+ frame.classList.toggle("more-below",list.scrollTop+list.clientHeight<list.scrollHeight-1)
+}
+window.addEventListener("resize",updateWindowEdges)
+
 function render(){
+ const oldList=$('window-list')
+ const scrollTop=oldList?.scrollTop??0
+ const refocus=oldList&&document.activeElement===oldList
  closePicker()
  header()
  $('tooltip').hidden=true
@@ -325,6 +324,13 @@ function render(){
  }
  let html=tab==='Guide'?guide():tab==='Settings'?settings():!d?`<section class="empty stack"><h2>${error?'Codex unavailable':'Reading your limits…'}</h2><p>${error?'Open Codex and sign in with ChatGPT. Pace requires a recent Codex desktop installation or codex.exe on PATH.':'Connecting to your local Codex app server'}</p>${error?link('usage','Open Usage'):''}</section>`:tab==='Overview'?overview():tab==='Models'?comparison():resets()
  $('main').innerHTML=`<div class="between title"><h1>${title}</h1>${d?`<div class="flex small"><i class="dot ${error?'warn':'mint'}"></i>${error?'Last reading':'Synced'} ${time(d.now)} · Local time</div>`:''}</div>`+html
+ const list=$('window-list')
+ if(list){
+   list.scrollTop=scrollTop
+   list.addEventListener('scroll',updateWindowEdges,{passive:true})
+   updateWindowEdges()
+   if(refocus)list.focus({preventScroll:true})
+ }
  tick()
 
 }

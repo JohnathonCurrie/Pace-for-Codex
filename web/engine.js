@@ -152,197 +152,118 @@ function choose(s,stats,p){
 }
 if(typeof module!=='undefined')module.exports={plan,estimate,models,choose,recommend,taskStats,orderedModels,sol,astra,WEEK,DAY,FIVE}
 
-// Split the remaining week into local calendar days, including the partial reset day.
-// Keep today's share anchored to the first reading so it falls as work is completed.
+// Split work evenly and redistribute any target that exceeds a window's balance.
+function allocateWindows(windows,amount){
+  const work=windows.map(window=>({...window,amount:0}))
+  const smallestFirst=[...work].sort((a,b)=>a.cap-b.cap)
+  for(const [i,window] of smallestFirst.entries()){
+    window.amount=Math.min(window.cap,amount/(smallestFirst.length-i))
+    amount=Math.max(0,amount-window.amount)
+  }
+  return {work,unallocated:amount}
+}
+
+function remainingWindows(start,end,refresh,balance,ratio){
+  const windows=[]
+  for(let cursor=start;cursor<end;cursor=refresh){
+    if(cursor>=refresh){
+      refresh=cursor+FIVE
+      balance=100
+    }
+    windows.push({start:cursor,end:Math.min(end,refresh),balance,cap:balance*ratio/100})
+  }
+  return windows
+}
+
 function schedule(d,s,p,at){
+  const reset=d.week.resetsAt
   const midnight=new Date(at*1000)
   midnight.setHours(0,0,0,0)
-  const startOfDay=midnight.getTime()/1000
-  const reset=d.week.resetsAt
-  const first=p.points.find(r=>r[0]>=startOfDay && r[0]<=at && Math.abs(r[2]-reset)<120)
+  const first=p.points.find(r=>r[0]>=midnight.getTime()/1000&&r[0]<=at&&Math.abs(r[2]-reset)<120)
   const spent=Math.max(0,d.week.usedPercent-(first?.[4]??d.week.usedPercent))
   const days=[]
-  const clock=(offset,minutes)=>{
-    const local=new Date(midnight)
-    local.setDate(local.getDate()+offset)
-    local.setMinutes(minutes)
-    return local.getTime()/1000
+  for(const day=new Date(midnight);day.getTime()/1000<reset;day.setDate(day.getDate()+1)){
+    const next=new Date(day)
+    next.setDate(next.getDate()+1)
+    days.push({day:day.getTime()/1000,from:Math.max(at,day.getTime()/1000),end:Math.min(reset,next.getTime()/1000)})
   }
-  let refresh=d.five?.resetsAt
-  let balance=p.fl
-  for(let i=0;i<9 && clock(i,0)<reset;i++){
-    const start=Math.max(clock(i,s.begin),reset-WEEK)
-    const end=Math.min(clock(i,s.finish),reset)
-    const from=Math.max(start,at)
-    const hours=Math.max(0,end-Math.max(start,first?.[0]??at))/3600
-    const slots=[]
-    let capacity=0
-    if(end>from && d.five){
-      let cursor=from
-      while(cursor<end){
-        if(refresh<=cursor){
-          refresh=cursor+FIVE
-          balance=100
-        }
-        slots.push({start:cursor,end:Math.min(end,refresh),balance})
-        capacity+=balance*p.ratio/100
-        cursor=refresh
-        balance=0
-      }
-    }
-    days.push({day:clock(i,0),start,end,from,hours,slots,
-      capacity:end<=from?0:d.five&&p.ratio?capacity:Infinity})
+
+  const windows=d.five?remainingWindows(at,reset,d.five.resetsAt,p.fl,p.ratio):[]
+  const credits=s.planCredits&&p.ratio&&d.five?p.credits.filter(c=>c.expiresAt):[]
+  const offerPlan=refillSchedule(d,s,p,at,credits,windows)
+  const forecast=offerPlan.phases.length?offerPlan:
+    {...offerPlan,...allocateWindows(windows,p.need),total:p.need}
+  if(!p.ratio||!d.five)forecast.unallocated=0
+  if(offerPlan.warning&&!offerPlan.phases.length)p.creditWarning=offerPlan.warning
+  const slots=forecast.work
+  const phases=forecast.phases
+  let balance=p.wl
+  for(const row of days){
+    row.slots=slots.filter(slot=>slot.start>=row.from&&slot.start<row.end)
+    row.resets=phases.filter(phase=>phase.deadline>=row.from&&phase.deadline<row.end)
+    row.amount=p.ratio&&d.five?row.slots.reduce((sum,slot)=>sum+slot.amount,0):
+      p.need*(row.end-row.from)/(reset-at)
+    row.goal=balance=balance-row.amount+row.resets.reduce((sum,phase)=>sum+100-phase.goal,0)
   }
-  const today=days[0]
-  // A credit expiring just after the weekly reset can be effectively due
-  // this week. Reserve enough future windows to reach both limits again.
-  const credits=[]
-  let deferred=0
-  if(s.planCredits)for(const c of p.credits){
-    if(!c.expiresAt)continue
-    if(c.expiresAt<=reset){credits.push(c);continue}
-    if(!p.ratio||!d.five||c.expiresAt>reset+WEEK)continue
-    let next=reset, windows=0
-    for(let i=0;i<=15&&clock(i,0)<c.expiresAt;i++){
-      next=Math.max(next,clock(i,s.begin))
-      const end=Math.min(clock(i,s.finish),c.expiresAt-600)
-      while(next<end){windows++;next+=FIVE}
-    }
-    const required=Math.ceil((100-s.threshold)/p.ratio)
-    if(windows>=deferred+required)deferred+=required
-    else credits.push(c)
-  }
-  if(credits.length&&p.ratio&&d.five){
-    const result=refillSchedule(d,s,p,at,days,credits,spent)
-    if(result.milestone)return result
-    if(result.warning)p.creditWarning=result.warning
-  }
-  const totalHours=days.reduce((sum,row)=>sum+row.hours,0)
-  let assigned=spent,elapsed=0
-  let leftToUse=p.need
-  for(const [i,row] of days.entries()){
-    elapsed+=row.hours
-    const normal=totalHours?(p.need+spent)*elapsed/totalHours:0
-    const later=days.slice(i+1).reduce((sum,r)=>sum+r.capacity,0)
-    const desired=normal-assigned
-    row.amount=Math.min(row.capacity,leftToUse,Math.max(0,desired,leftToUse-later))
-    leftToUse-=row.amount
-    assigned+=row.amount
-    row.goal=p.wl-(p.need-leftToUse)
-    if(p.ratio){
-      let windowBudget=row.amount
-      for(const slot of row.slots){
-        slot.amount=Math.min(windowBudget,slot.balance*p.ratio/100)
-        windowBudget-=slot.amount
-      }
-    }
-  }
-  return {days,today,spent,unallocated:leftToUse,total:p.need,phases:[]}
+  return {...forecast,slots,days,today:days[0],spent,milestone:phases[0]}
 }
 if(typeof module!=='undefined')module.exports.schedule=schedule
 
-// Each earned reset is a checkpoint, never part of the live balance.
-// Use the earliest reachable window and preserve enough subsequent windows
-// for the refill. A window is a capacity limit, not a promise of throughput.
-function refillSchedule(d,s,p,at,days,credits,spent){
-  const ratio=p.ratio, reset=d.week.resetsAt
-  const sum=(xs,key)=>xs.reduce((a,x)=>a+x[key],0)
-  const slotsFrom=(start,refresh=start,balance=100)=>{
-    const slots=[]
-    for(const [day,r] of days.entries()){
-      let t=Math.max(r.from,start)
-      while(t<r.end){
-        if(t>=refresh){refresh=t+FIVE;balance=100}
-        slots.push({day,start:t,end:Math.min(r.end,refresh),balance,cap:balance*ratio/100})
-        t=refresh;balance=0
+function refillSchedule(d,s,p,at,credits,windows){
+  const reset=d.week.resetsAt
+  const ratio=p.ratio
+  const fresh=at=>remainingWindows(at,reset,at,100,ratio)
+  const phases=[],work=[],skipped=[]
+  let slots=windows,weekly=p.wl,total=0,deferred=0
+  for(const credit of credits){
+    const limit=d.armed===credit.id?(d.armedAt??s.threshold):s.threshold
+    const expiry=credit.expiresAt
+    if(expiry>reset){
+      const needed=Math.ceil((100-limit)/ratio)
+      const nextWeek=Math.ceil(Math.max(0,Math.min(expiry-600,reset+WEEK)-reset)/FIVE)
+      if(expiry>reset+WEEK||nextWeek>=deferred+needed){
+        deferred+=needed
+        continue
       }
     }
-    return slots
-  }
-  const phases=[],work=[],skipped=[]
-  let slots=slotsFrom(at,d.five.resetsAt,p.fl),weekly=p.wl,total=0
-  for(const [i,credit] of credits.entries()){
-    const limit=d.armed&&credit.id===d.armed?d.armedAt:s.threshold
-    const expiry=credit.expiresAt
     const latest=expiry-Math.min(600,(expiry-at)*.1)
     const need=Math.max(0,weekly-limit)
     let checkpoint=null,prior=0
-    if(!phases.length&&weekly<=limit&&p.fl<=limit){
-      checkpoint={deadline:at,cost:0,goal:weekly,work:[],day:0}
-    }
-    for(let j=0;!checkpoint&&j<slots.length;j++){
-      const slot=slots[j]
-      if(slot.start>=latest)break
+    if(!phases.length&&weekly<=limit&&p.fl<=limit)checkpoint={deadline:at,cost:0,jobs:[]}
+    for(const [i,slot] of slots.entries()){
+      if(checkpoint||slot.start>=latest)break
       const minimum=Math.max(0,(slot.balance-limit)*ratio/100)
       const cost=Math.max(need,minimum)
-      if(cost<=weekly+1e-6 && cost<=prior+slot.cap+1e-6 && slot.cap>0){
-        // Leave room for the last 90% (at a 10% threshold). Emptying
-        // the weekly meter too soon can strand a fresh five-hour meter.
+      if(cost<=weekly+1e-6&&cost<=prior+slot.cap+1e-6&&slot.cap>0){
+        // Reserve enough of the final window to qualify for the refill.
         const final=Math.max(minimum,cost-prior)
-        let earlier=cost-final
-        const jobs=slots.slice(0,j).map(x=>{
-          const amount=Math.min(x.cap,earlier);earlier-=amount
-          return {...x,amount}
-        })
+        const {work:jobs}=allocateWindows(slots.slice(0,i),cost-final)
         const end=Math.min(latest,slot.end-Math.min(600,(slot.end-slot.start)*.1))
-        const first=Math.min(end,slot.start+900)
-        const after=100-s.reserve+(credits.length-i-1)*(100-s.threshold)
-        const desired=Math.min(Math.ceil(after/ratio),slotsFrom(first).filter(x=>x.end-x.start>=900).length)
-        // Pick the latest quarter-hour that still leaves the required windows.
-        // Do not count a minute before closing as a whole extra allowance.
-        let deadline=end
-        const capacityAfter=t=>slotsFrom(t).filter(x=>x.end-x.start>=900).length
-        if(capacityAfter(end)<desired){
-          const best=Math.min(desired,capacityAfter(first))
-          while(deadline>first&&capacityAfter(deadline)<best)deadline=Math.max(first,Math.floor((deadline-1)/900)*900)
-        }
+        const earliest=Math.min(end,slot.start+900)
+        const needed=Math.ceil((100-s.reserve)/ratio)
+        const deadline=Math.max(earliest,Math.min(end,reset-(needed-1)*FIVE-900))
         jobs.push({...slot,end:deadline,amount:final})
-        checkpoint={deadline,cost,goal:weekly-cost,work:jobs,day:slot.day}
+        checkpoint={deadline,cost,jobs}
+        break
       }
       prior+=slot.cap
     }
-    if(!checkpoint){skipped.push(credit);continue}
-    const {deadline,cost,goal,day}=checkpoint
-    const phase={deadline,cost,goal,day,limit,expiry,credit}
-    work.push(...checkpoint.work.map(x=>({...x,phase:phases.length})))
-    phases.push(phase)
-    total+=cost;weekly=100;slots=slotsFrom(deadline).filter(x=>x.end-x.start>=900)
-  }
-  const warning=skipped.length?skipped.length+' reset'+(skipped.length>1?'s':'')+' may expire unused. Your scheduled windows may not bring both limits low enough. Check the live balances and your hours.':''
-  if(!phases.length)return {warning}
-  // Spread the last refill through the remaining work hours, moving any
-  // overflow to earlier windows instead of dropping it on the last day.
-  let remaining=100-s.reserve
-  total+=remaining
-  for(const [day] of days.entries()){
-    const group=slots.filter(x=>x.day===day)
-    const later=slots.filter(x=>x.day>day)
-    const seconds=xs=>sum(xs,'end')-sum(xs,'start')
-    const share=remaining*seconds(group)/Math.max(1,seconds(group)+seconds(later))
-    let amount=Math.max(share,remaining-sum(later,'cap'))
-    for(const x of group){
-      const use=Math.min(amount,x.cap)
-      work.push({...x,amount:use,phase:phases.length})
-      amount-=use;remaining-=use
+    if(!checkpoint){
+      skipped.push(credit)
+      continue
     }
+    const {deadline,cost,jobs}=checkpoint
+    work.push(...jobs.map(slot=>({...slot,phase:phases.length})))
+    phases.push({deadline,cost,goal:weekly-cost,limit,expiry,credit})
+    total+=cost
+    weekly=100
+    slots=fresh(deadline)
   }
-  let balance=p.wl
-  for(const [i,row] of days.entries()){
-    row.slots=work.filter(x=>x.day===i)
-    row.resets=phases.filter(x=>x.day===i)
-    row.amount=sum(row.slots,'amount')
-    row.goal=balance=balance-row.amount+row.resets.reduce((a,x)=>a+100-x.goal,0)
-  }
-  const milestone=phases[0]
-  // A current window that ends before the user's evening can make a
-  // same-day reset possible. Never quietly extend their working hours.
-  const today=days[0]
-  let extra=null
-  if(at<today.from&&d.five.resetsAt<=today.from&&milestone.day>0&&milestone.expiry>today.from){
-    const available=slotsFrom(at,d.five.resetsAt,p.fl).filter(x=>x.day===0&&x.start<milestone.expiry-600)
-    const gap=milestone.cost-sum(available,'cap')
-    if(gap>0&&gap<=p.fl*ratio/100&&available.length)extra={amount:gap,end:d.five.resetsAt}
-  }
-  return {days,today,spent,phases,milestone,total,warning,extra,unallocated:Math.max(0,remaining),
-    tight:work.some(x=>x.amount>ratio*.4&&x.end-x.start<2*3600)}
+  const warning=skipped.length?skipped.length+' reset'+(skipped.length>1?'s':'')+' may expire unused. The remaining windows may not bring both limits low enough.':''
+  if(!phases.length)return {phases,warning}
+  const after=100-s.reserve
+  const endPlan=allocateWindows(slots,after)
+  work.push(...endPlan.work.map(slot=>({...slot,phase:phases.length})))
+  return {phases,work,warning,total:total+after,unallocated:endPlan.unallocated,
+    tight:work.some(slot=>slot.amount>ratio*.4&&slot.end-slot.start<2*3600)}
 }

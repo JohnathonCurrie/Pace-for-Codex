@@ -73,35 +73,43 @@ test('active window budget burns down instead of chasing a rolling target',()=>{
 
 const {schedule}=require('../web/engine')
 const local=(day,hour)=>new Date(2026,11,day,hour).getTime()/1000
-function evening(hour,weekly=50,end=local(24,19),extra={}){
-  const at=local(22,hour)
-  const data=read(weekly,80,end-at,{now:at,week:{usedPercent:100-weekly,resetsAt:end},
-    five:{usedPercent:20,resetsAt:local(22,16)},points:[[local(22,10),local(22,16),end,0,50]],...extra})
-  const cfg={...settings,begin:1020,finish:1440}
-  return schedule(data,cfg,plan(data,cfg,at),at)
+function forecast(at,weekly,reset,five,extra={}){
+ const data=read(weekly,100,reset-at,{now:at,week:{usedPercent:100-weekly,resetsAt:reset},five,...extra})
+ return schedule(data,{...settings,begin:1020,finish:1440},plan(data,settings,at),at)
 }
-test('evenings include two possible windows and a shorter reset day',()=>{
-  const a=evening(12)
-  assert.equal(a.today.from,local(22,17))
-  assert.equal(a.today.slots.length,2)
-  assert.equal(a.today.slots[1].start,local(22,22))
-  assert.equal(a.days[2].hours,2)
-  assert.equal(a.days.at(-1).goal,1)
-  assert.equal(a.today.amount-evening(13,46).today.amount,4)
+test('every remaining window gets an equal target across midnight, regardless of saved hours',()=>{
+ const at=local(22,20), reset=at+3*FIVE
+ const cal=forecast(at,17,reset,{usedPercent:0,resetsAt:at+FIVE})
+ assert.equal(cal.slots.length,3)
+ assert.equal(cal.slots[0].start,at)
+ assert.equal(cal.slots.at(-1).end,reset)
+ for(const slot of cal.slots)assert.ok(Math.abs(slot.amount/16-1/3)<1e-9)
+ assert.equal(cal.today.slots.length,1)
+ assert.ok(Math.abs(cal.days.at(-1).goal-1)<1e-9)
 })
-test('the weekly plan carries early progress forward and flags unavailable time',()=>{
-  const done=evening(15,24)
-  assert.equal(done.today.amount,0)
-  assert.equal(done.days.at(-1).goal,1)
-  const closed=evening(12,50,local(22,15))
-  assert.equal(closed.today.amount,0)
-  assert.equal(closed.unallocated,49)
+test('a missed window raises the remaining targets while measured progress lowers them',()=>{
+ const at=local(22,20)+FIVE,reset=at+2*FIVE,five={usedPercent:0,resetsAt:at+FIVE}
+ const missed=forecast(at,17,reset,five)
+ assert.deepEqual(missed.slots.map(slot=>slot.amount),[8,8])
+ const caughtUp=forecast(at,9,reset,five)
+ assert.deepEqual(caughtUp.slots.map(slot=>slot.amount),[4,4])
 })
-test('an active five-hour balance limits the final evening',()=>{
-  const limited=evening(18,50,local(22,20),{five:{usedPercent:90,resetsAt:local(22,21)}})
-  assert.equal(limited.today.slots.length,1)
-  assert.equal(limited.today.amount,1.6)
-  assert.ok(limited.unallocated>47)
+test('caps a partly spent current window and reflects any shortfall at weekly reset',()=>{
+ const at=local(22,18)
+ const three=forecast(at,17,at+3*FIVE,{usedPercent:90,resetsAt:at+FIVE})
+ assert.deepEqual(three.slots.map(slot=>slot.amount),[1.6,7.2,7.2])
+ const limited=forecast(at,50,at+3600,{usedPercent:90,resetsAt:at+FIVE})
+ assert.equal(limited.slots.length,1)
+ assert.equal(limited.slots[0].amount,1.6)
+ assert.equal(limited.slots[0].end,at+3600)
+ assert.ok(limited.unallocated>47)
+})
+test('weekly-only readings still have a daily plan',()=>{
+ const at=local(22,12)
+ const cal=forecast(at,21,at+86400,null)
+ assert.equal(cal.slots.length,0)
+ assert.equal(cal.today.amount,10)
+ assert.equal(cal.days.at(-1).goal,1)
 })
 
 function withCredits(weekly,expires=[local(25,23)],options={},change={}){
@@ -117,20 +125,14 @@ test('a refill is separate from live usage and is planned early enough for a sec
  const {cal,p}=withCredits(41)
  assert.equal(p.wl,41);assert.equal(p.need,40)
  assert.equal(cal.milestone.cost,31);assert.equal(cal.milestone.goal,10)
- assert.ok(cal.milestone.deadline<local(23,0))
+ assert.ok(cal.milestone.deadline<local(23,3))
  assert.equal(cal.total,130)
- assert.equal(cal.today.slots.length,2)
- assert.ok(cal.today.slots[1].amount>=.9*15.7)
- assert.equal(cal.today.amount,31)
+ const before=cal.slots.filter(slot=>slot.phase===0)
+ assert.equal(before[0].start,local(22,14))
+ assert.equal(before.at(-1).end,cal.milestone.deadline)
+ assert.ok(before.at(-1).amount>=.9*15.7)
+ assert.ok(Math.abs(before.reduce((sum,slot)=>sum+slot.amount,0)-31)<.001)
  assert.ok(Math.abs(cal.days.at(-1).goal-1)<.001)
- assert.ok(cal.unallocated<.01);assert.ok(cal.tight)
-})
-test('optional early work can avoid a rushed first window tomorrow',()=>{
- const {cal}=withCredits(43)
- assert.ok(Math.abs(cal.extra.amount-1.6)<.001)
- assert.equal(cal.milestone.day,1)
- assert.ok(cal.milestone.deadline<=local(23,19))
- assert.ok(Math.abs(cal.days[1].slots[0].amount-14.13)<.001)
  assert.ok(cal.unallocated<.01)
 })
 test('multiple credits, ordered by expiry, never increase the live balance',()=>{
@@ -146,8 +148,9 @@ test('impossible, unconfirmed, future and disabled refills stay out of daily tot
  assert.equal(withCredits(40,[local(31,22)]).cal.total,39)
  assert.equal(withCredits(40,undefined,{planCredits:false}).cal.total,39)
  assert.equal(withCredits(40,undefined,{}, {detailOk:false}).cal.total,39)
- assert.equal(withCredits(8).cal.total,7)
- assert.ok(withCredits(8).p.creditWarning)
+ const tooLow=withCredits(8,undefined,{}, {five:{usedPercent:10,resetsAt:local(22,16)}})
+ assert.equal(tooLow.cal.total,7)
+ assert.ok(tooLow.p.creditWarning)
 })
 test('a ready credit and an armed threshold use the real conditions',()=>{
  const ready=withCredits(8,undefined,{}, {five:{usedPercent:92,resetsAt:local(22,16)}})
@@ -158,7 +161,7 @@ test('a ready credit and an armed threshold use the real conditions',()=>{
  assert.equal(armed.cal.milestone.cost,35)
 })
 test('late refills report the missing capacity instead of promising a full spend',()=>{
- const {cal}=withCredits(41,[local(23,0)],{}, {week:{usedPercent:59,resetsAt:local(23,18)}})
+ const {cal}=withCredits(41,[local(23,0)],{}, {week:{usedPercent:59,resetsAt:local(23,6)}})
  assert.ok(cal.unallocated>60)
  assert.ok(cal.days.at(-1).goal>60)
 })

@@ -8,14 +8,14 @@ Pace is a local Windows desktop app for managing the five-hour and weekly limits
 
 1. Sign in to a recent Codex desktop app or native CLI with ChatGPT. Pace uses the local Codex app server. It needs an account ID and server-reported windows. API-key billing is outside its scope.
 2. Save the executable as `Pace.exe` in a writable folder and run it. Windows may warn that the executable is unsigned. Microsoft Edge WebView2 Runtime is required. The .NET runtime is bundled.
-3. Open Settings to choose your weekly reserve, daily working hours, low-balance warning, reset threshold and tray behavior. If Codex isn't detected, set `PACE_CODEX_EXE` to the absolute path of the trusted native Codex executable.
+3. Open Settings to choose your weekly reserve, low-balance warning, reset threshold and tray behavior. If Codex isn't detected, set `PACE_CODEX_EXE` to the absolute path of the trusted native Codex executable.
 4. On Overview, choose a task and complexity or let Auto infer the task from your latest local request. You can pin a forecast model. Select the recommended model and effort yourself in Codex.
 
 Pace refreshes the allowance roughly every two minutes while running. Times are local. Windows without a reported duration or reset time cannot support a countdown. After a reset, wait for a fresh reading. The app does not promise a task will finish within budget. Eligible work can use purchased credits once included usage runs out.
 
 ## Forecasts
 
-The weekly goal defaults to 1% remaining. Today counts work since the first reading of the local day and shows the weekly balance to aim for by the end of the evening. This week spreads work across available hours through reset, including separate budgets before and after planned refills. Set daily start and finish times under Settings. The default is 5 PM to midnight. Hours replace the old active-window count. Future five-hour windows assume you resume as soon as possible.
+The weekly goal defaults to 1% remaining. Pace spreads the remaining target across all five-hour windows through the weekly reset, including overnight. The current window is capped at the reported balance. Later targets increase if you miss a window. Future windows assume you resume as soon as possible. Today and This week group windows by their local start date. Earned resets have separate budgets before and after each planned refill.
 
 Pace estimates weekly points per full five-hour window from up to 20 recent groups of readings sharing both reset timestamps, allowing two minutes of drift. It requires at least two groups with 20 or more five-hour points of movement and positive weekly movement. It divides total weekly movement by total five-hour movement and multiplies by 100. No fixed ratio is assumed. The capacity warning assumes back-to-back windows and full consumption even in a partial final window. It is optimistic.
 

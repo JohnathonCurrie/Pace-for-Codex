@@ -140,5 +140,32 @@ var heavy=Enumerable.Range(0,Learning.MaxBuckets+100).Select(i=>new object[]{Sto
 var limited=JsonSerializer.SerializeToNode(Learning.Update("stress",heavy,Store.Now,["test-4195|high"],false))!;
 Check(limited["recent"]!.AsArray().Count<=Learning.MaxBuckets&&(long)limited["bytes"]!<=Learning.MaxBytes&&limited.ToJsonString().Contains("test-4195|high"),"bounded archive favors available models");
 Check(JsonSerializer.SerializeToNode(history.Load("other",[]))!["turns"]!.AsArray().Count==0,"local history isolated by account");
+{
+    var dot=new DotStatus();
+    var start=new DateTimeOffset(2026,12,27,13,0,0,TimeSpan.FromHours(-4));
+    string[] Rows()=>File.ReadAllLines(file("status.txt"));
+    dot.Write(start.AddMinutes(-5),null,null,"",false);
+    Check(Rows().Single().StartsWith("LIVE | STALE | No successful sync"),"Dot offline startup");
+    for(int hour=0;hour<=6;hour++){
+        var at=start.AddHours(hour);
+        if(hour==0)Check(dot.Due(at)&&!dot.Due(at.AddSeconds(1))&&dot.Due(at.AddSeconds(10)),"Dot retry after missed delivery");
+        dot.Write(at,key,at.AddMinutes(-1).ToUnixTimeSeconds(),"Weekly "+hour+"% left.\nFive-hour 50% left.",true);
+        if(hour==0)Check(!dot.Due(at.AddMinutes(4))&&dot.Due(at.AddMinutes(5)),"Dot local five-minute clock");
+    }
+    var saved=Rows();
+    Check(saved.Length==7&&saved[0].StartsWith("LIVE | Pace reading at 2026-12-27T22:59:00Z.")&&
+        saved[1].StartsWith("HOURLY | 2026-12-27 19:00 -04:00")&&saved[6].Contains("14:00 -04:00"),"Dot 7 PM replaces 1 PM with original sync timestamp");
+    dot=new DotStatus();
+    dot.Write(start.AddHours(6).AddSeconds(30),key,start.AddHours(6).ToUnixTimeSeconds(),"New live",true);
+    Check(Rows().Skip(1).SequenceEqual(saved.Skip(1))&&Rows()[0].Contains("New live"),"Dot restart preserves history and avoids duplicates");
+    dot.Write(start.AddHours(6.5),null,null,"",false);
+    Check(Rows()[0].StartsWith("LIVE | STALE | Pace reading at 2026-12-27T23:00:00Z.")&&Rows().Skip(1).SequenceEqual(saved.Skip(1)),"Dot offline retains timestamp and history");
+    dot.Write(start.AddHours(10.5),"other",start.ToUnixTimeSeconds(),"Last",true);
+    Check(Rows().Single().StartsWith("LIVE | STALE")&&!File.Exists(file("status.txt.tmp")),"Dot account change, stale guard and atomic replacement");
+    var fall=new DateTimeOffset(2026,11,1,1,0,0,TimeSpan.FromHours(-3));
+    foreach(var repeatedHour in new[]{fall,fall.AddHours(1).ToOffset(TimeSpan.FromHours(-4))})
+        dot.Write(repeatedHour,key,repeatedHour.ToUnixTimeSeconds(),"Reading",true);
+    Check(Rows().Length==3&&Rows()[1].Contains("01:00 -04:00")&&Rows()[2].Contains("01:00 -03:00"),"Dot repeated local hours have different offsets");
+}
 Console.WriteLine("Synthetic server checks complete.");
 namespace Pace {static class Updates {public const string Version="0.0.0";}}

@@ -267,3 +267,23 @@ function refillSchedule(d,s,p,at,credits,windows){
   return {phases,work,warning,total:total+after,unallocated:endPlan.unallocated,
     tight:work.some(slot=>slot.amount>ratio*.4&&slot.end-slot.start<2*3600)}
 }
+
+// Use the same plan as Overview, even if a picker is holding back a dashboard repaint.
+function dotReading(data,settings,at,offline=false){
+  const utc=t=>Number.isFinite(t)&&t>0?new Date(t*1000).toISOString().replace('.000Z','Z'):'unknown'
+  const pct=n=>Number.isFinite(n)?Number(n.toFixed(1))+'%':'unknown'
+  const meter=w=>pct(left(w))+' left, reset '+utc(w?.resetsAt)+'.'
+  const usage=plan(data,settings,at)
+  const parts=['Weekly '+meter(data.week),'Five-hour '+meter(data.five)]
+  const fresh=usage.ready&&!offline
+  if(fresh){
+    const forecast=schedule(data,settings,usage,at)
+    const reset=forecast.milestone
+    parts.push('Today, use '+pct(forecast.today.amount)+' of the weekly limit'+(forecast.today.slots.some(x=>x.phase>0&&x.amount>0)?' including planned refill':'')+'.')
+    if(reset)parts.push('Aim for both limits at '+pct(reset.limit)+' or less by '+utc(reset.deadline)+' for the next refill.')
+    if(usage.creditWarning)parts.push(usage.creditWarning)
+  }else parts.push('Waiting for fresh limits.')
+  if(data.count>0)parts.push('Earned resets: '+data.count+'. Next expiry: '+utc(usage.credit?.expiresAt)+'.')
+  return {key:data.key,synced:data.now,fresh,value:parts.join(' ')}
+}
+if(typeof module!=='undefined')module.exports.dotReading=dotReading

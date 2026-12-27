@@ -26,6 +26,8 @@ sealed class Dashboard:Form
     readonly WebView2 view=new(){Dock=DockStyle.Fill, DefaultBackgroundColor=Color.FromArgb(13,17,23)};
     readonly MonitorService monitor=new();
     readonly NotifyIcon tray=new(){Visible=true, Text="Pace • Codex usage"};
+    readonly DotStatus dot=new();
+    readonly System.Windows.Forms.Timer dotClock=new(){Interval=1000};
     readonly System.Windows.Forms.Timer poll=new(){Interval=120000};
     readonly System.Windows.Forms.Timer check=new(){Interval=(int)UpdateInterval.TotalMilliseconds};
     static readonly TimeSpan UpdateInterval=TimeSpan.FromMinutes(15);
@@ -102,7 +104,7 @@ sealed class Dashboard:Form
         tray.DoubleClick+=(_,_)=>Restore();
         tray.BalloonTipClicked+=(_,_)=>Restore();
         FormClosing+=(_,e)=>{if(closeToTray&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
-        FormClosed+=(_,_)=>{tray.Dispose();poll.Dispose();check.Dispose();};
+        FormClosed+=(_,_)=>{tray.Dispose();dotClock.Dispose();poll.Dispose();check.Dispose();};
         Shown+=async (_,_)=>{try{await Start();}catch{MessageBox.Show("Pace needs the Microsoft Edge WebView2 runtime. Check that it’s installed, then reopen Pace.","Pace");Close();}};
     }
     void Restore(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();}
@@ -136,6 +138,9 @@ sealed class Dashboard:Form
         core.WebMessageReceived+=async (_,e)=>{
             if(e.Source!=Origin)return;
             try{await Message(JsonNode.Parse(e.WebMessageAsJson)!);}catch{Send(new{type="notice",text="This action could not be completed. Please try again."});}
+        };
+        dotClock.Tick+=(_,_)=>{
+            if(dot.Due(DateTimeOffset.Now))Send(new{type="dotReading"});
         };
         poll.Tick+=async (_,_)=>await RefreshUsage();
         check.Tick+=async (_,_)=>await Check();
@@ -210,7 +215,10 @@ sealed class Dashboard:Form
             case "tray":closeToTray=value=="on";break;
             case "notify":if(!preview)tray.ShowBalloonTip(7000,"Pace",value,ToolTipIcon.Info);break;
             case "copy":Clipboard.SetText(value);Send(new{type="notice",text="Copied to clipboard"});break;
-            case "summary":if(!preview)Store.Save("status.txt",value);break;
+            case "summary" when !preview:
+                dotClock.Start();
+                dot.Write(DateTimeOffset.Now,msg["key"]?.ToString(),(long?)msg["synced"],value,(bool?)msg["fresh"]==true);
+                break;
             case "check":await Check(manual:true);break;
             case "install":
                 if(available==null||updating||preview)return;

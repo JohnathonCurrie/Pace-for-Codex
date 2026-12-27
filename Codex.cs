@@ -106,6 +106,7 @@ sealed class MonitorService
         using var server=new Codex();
         async Task<JsonNode> Read(bool detail=false)=>await server.Call("account/rateLimits/read",new {excludeResetCreditDetails=!detail});
         var data=await Read();
+        long synced=Store.Now;
         string account=data["accountId"]?.ToString()??throw new InvalidOperationException();
         if(string.IsNullOrWhiteSpace(account))throw new InvalidOperationException();
         string key=Store.Key(account), file=key+".json";
@@ -120,6 +121,7 @@ sealed class MonitorService
                 var detail=await Read(true);
                 if(detail["accountId"]?.ToString()!=account)throw new InvalidOperationException();
                 data=detail;
+                synced=Store.Now;
                 cache["items"]=detail["rateLimitResetCredits"]?["credits"]?.DeepClone();
                 cache["detailOk"]=cache["items"]!=null;
             }catch{ /* Show only confirmed usage. */ }
@@ -164,6 +166,7 @@ sealed class MonitorService
                 if(outcome is "nothingToReset" or "noCredit")cache.Remove(token);
                 Store.Save(file,cache.ToJsonString());
                 data=await Read();
+                synced=Store.Now;
                 if(data["accountId"]?.ToString()!=account)throw new InvalidOperationException();
             }
         }
@@ -171,7 +174,7 @@ sealed class MonitorService
         var week=Window(10080);
         var points=cache["points"] as JsonArray??new();
         if(cache["points"]==null)cache["points"]=points;
-        var now=Store.Now;
+        var now=synced;
         if(week?["resetsAt"]!=null && week["usedPercent"]!=null){
             var point=new JsonArray(now,(long?)five?["resetsAt"]??0,(long)week["resetsAt"]!, (int?)five?["usedPercent"]??-1,(int)week["usedPercent"]!);
             if(points.Count==0 || (long)points[^1]![0]!<now-1800 || !Enumerable.Range(1,4).All(i=>JsonNode.DeepEquals(point[i],points[^1]![i])))points.Add(point);

@@ -194,3 +194,23 @@ test('question costs use similar request lengths when measured and accept older 
  assert.equal(taskStats(learning,'Question',900)[sol].cost,5)
  assert.equal(taskStats(learning,'Question',3000)[sol].cost,3)
 })
+
+const {dotReading}=require('../web/engine')
+test('Dot reports actual UTC sync and resets, both balances, target and refill',()=>{
+  const data=read(30,70,WEEK,{key:'test',count:1,detailOk:true,items:[{resetType:'codexRateLimits',expiresAt:t+3*DAY}]})
+  const row=dotReading(data,settings,t+100)
+  assert.equal(row.synced,t)
+  assert.ok(row.fresh)
+  assert.match(row.value,/Weekly 30% left, reset .*Z\. Five-hour 70% left, reset .*Z\. Today, use .*%/)
+  assert.match(row.value,/both limits at 10% or less by .*Z/)
+  assert.match(row.value,/Next expiry: .*Z/)
+  assert.ok(!row.value.includes('\n'))
+})
+test('Dot does not advance stale timestamps or invent missing limits',()=>{
+  for(const row of [dotReading(read(),settings,t+361),dotReading(read(),settings,t,true),dotReading(read(50,20,10),settings,t+11)]){
+    assert.equal(row.synced,t)
+    assert.equal(row.fresh,false)
+    assert.doesNotMatch(row.value,/Today, use/)
+  }
+  assert.match(dotReading(read(55,10,WEEK,{five:null}),settings,t).value,/Five-hour unknown left, reset unknown/)
+})

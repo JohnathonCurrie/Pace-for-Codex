@@ -284,6 +284,7 @@ function settings(){
 function guide(){
  const a=p?.observed
  const topics=[
+ ['What does Dot read?', 'While running, Pace updates status.txt every five minutes. LIVE shows the last successful sync in UTC. HOURLY rows record up to six local clock hours with their original sync times. STALE means the reading could not be refreshed or the limits need updating. Missing hours are never filled in. This file does not schedule checks or send messages.'],
  ['What task should I choose?', 'Use [plan-app] to plan a new app, [build] for the first implementation and [add] for a new feature in an existing app. Use [change] to revise an existing feature. Use [release] when the changes are already in source and you only want to ship them. For an addition you also want to ship, use [add] and say whether to publish. Use [task-question] for a question about the work already underway. Auto uses the latest local request from the past day, which may come from a different chat. You can always override it. Selecting a model here only changes the forecast.'],
  ['How does request length affect the estimate?', 'Pace uses the length of the latest matching local request when it has at least five measured prompts of similar length for that task and model. Otherwise it falls back to broader history. New task types can borrow cost estimates from related history while Pace collects enough data. The estimate tells you which history it used. A short request can still need substantial context or tool use.'],
  ['How does Pace learn?', 'A leading label takes priority. Use [feedback] to share impressions. Pace tracks its cost separately and keeps the previous task available for later fixes and rechecks. Without a label, Pace uses keywords. A fix or recheck counts against the preceding task in the same local chat, within seven days. Further checks stay with that task. A new feature or a normal change starts fresh. A stopped prompt does not prove a failure. Background reviews and subagent sessions are excluded. Missing or ambiguous history can affect results.'],
@@ -376,8 +377,6 @@ function tick(){
 }
 function reminders(previous){
  const t=now()
- let summary=`Pace reading at ${new Date(d.now*1000).toISOString()}. Weekly ${percent(p.wl)} left, reset ${full(d.week?.resetsAt)}. Five-hour ${percent(p.fl)} left, reset ${full(d.five?.resetsAt)}. ${p.ready?'Today, use '+percent(calendar.today.amount)+' of the weekly limit. '+advice():'Waiting for new limits.'} ${d.count>0?creditText():''}`
- send('summary',summary)
  if(!s.alerts)return
  const notify=(id,text,interval=21600)=>{
    const k='notify-'+d.key+id
@@ -428,7 +427,7 @@ document.addEventListener('click',e=>{
  if(b.dataset.copy)send('copy',b.dataset.copy)
  if(act==='check'){updateText='Checking GitHub…';render();send('check')}
  if(act==='install'){updating=true;updateText='Downloading and verifying the update…';render();send('install')}
- if(act==='dot')send('copy','Please set up a daily reminder for me at 6 PM local time. On my connected Windows computer read only %LOCALAPPDATA%\\Pace\\status.txt. If it is less than 10 minutes old, notify me on mobile of my Codex usage, today’s work target, and any reset expiring soon. If missing or older, remind me to open Pace. Never redeem credits or start work for me.')
+ if(act==='dot')send('copy','Please set up a daily reminder for me at 6 PM local time. On my connected Windows computer read only %LOCALAPPDATA%\\Pace\\status.txt. Use only the first LIVE row for current usage. HOURLY rows are history. Check the UTC reading time, never the file modification time. If the LIVE reading is under 10 minutes old and not marked STALE, notify me on mobile of my Codex usage, today’s work target, and any reset expiring soon. If missing, STALE or older, remind me to open Pace. Never redeem credits or start work for me.')
 })
 document.addEventListener('change',e=>{
  const el=e.target,k=el.id
@@ -440,7 +439,14 @@ document.addEventListener('change',e=>{
 })
 let pendingReading=null
 window.chrome.webview.addEventListener('message',event=>receive(event.data))
+function reportDot(){
+ const data=pendingReading?.data??d
+ if(!data){send('summary','');return}
+ const {value,...info}=dotReading(data,s,now(),!!error)
+ send('summary',value,info)
+}
 function receive(m){
+ if(m.type==='dotReading'){reportDot();return}
  if(m.type==='windowState'){
   const button=$('maximize')
   button.classList.toggle('restore',m.maximized)
@@ -458,9 +464,17 @@ function receive(m){
    if(tab==='Settings'&&!activePicker)render();else header();return
  }
  syncing=false
- if(m.type==='offline'){pendingReading=null;error=m.text;send('summary','Offline. Open Pace to refresh your usage.');render();send('rendered');return}
+ if(m.type==='offline'){
+   const firstFailure=!error
+   error=m.text
+   if(firstFailure)reportDot()
+   if(pendingReading)d=pendingReading.data
+   pendingReading=null
+   render();send('rendered');return
+ }
  if(m.type!=='data')return
  const prev=d
+ const publish=!prev||prev.key!==m.data.key||!!error||!!m.data.outcome
  const editing=prev?.key===m.data.key&&activePicker&&!m.data.outcome
  if(editing){pendingReading=m;return}
  pendingReading=null
@@ -481,6 +495,7 @@ function receive(m){
  render()
  if(open.length)document.querySelectorAll('details').forEach((el,i)=>el.open=open[i])
 
+ if(publish)reportDot()
  reminders(prev)
  if(d.auto)send('notify',d.outcome==='reset'||d.outcome==='alreadyRedeemed'?'Automatic reset confirmed. Usage refreshed.':'Auto-use stopped. Review the reset in Pace.')
  if(d.outcome)toast(({reset:'Reset applied. Usage refreshed.',alreadyRedeemed:'Already applied. Usage refreshed.',noCredit:'No credit available.',nothingToReset:'No window eligible.',ineligible:'Your current readings do not meet the reset conditions.'})[d.outcome]||'Review the outcome in Codex Usage.')
